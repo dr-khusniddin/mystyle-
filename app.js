@@ -1,7 +1,7 @@
 (function () {
     'use strict';
 
-    const SHOP = window.SHOP, PRODUCTS = window.PRODUCTS, I18N = window.I18N;
+    const SHOP = window.SHOP, DB = window.SHOP_DB || {}, I18N = window.I18N;
     const HELP = '?';                       // «помогите подобрать размер»
     const $ = (s, el = document) => el.querySelector(s);
     const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -14,22 +14,69 @@
     const save = (k, v) => { mem[k] = v; try { localStorage.setItem('ms.' + k, JSON.stringify(v)); } catch (e) { /* приватный режим */ } };
 
     // ---------- вещи ----------
-    const ITEMS = PRODUCTS.flatMap(p => p.items.map((it, i) => {
-        const nums = (it.price.match(/\d+(\.\d+)?/g) || ['0']).map(Number);
-        return { ...it, key: `${p.id}-${i + 1}`, style: p, min: nums[0], max: nums[nums.length - 1] };
-    }));
-    const byKey = Object.fromEntries(ITEMS.map(i => [i.key, i]));
+    let PRODUCTS = [], ITEMS = [], byKey = {};
+    let pay = {};                           // курс, карта, адрес самовывоза, доставка
+    let live = false;                       // данные только что получены из базы
+
+    const money = n => '$' + (+n).toFixed(2).replace(/\.00$/, '');
+
+    // товары из products.js
+    function fromFile() {
+        return {
+            settings: {},
+            styles: window.PRODUCTS.map(p => ({ ...p, items: undefined })),
+            items: window.PRODUCTS.flatMap(p => p.items.map((it, i) => {
+                const nums = (it.price.match(/\d+(\.\d+)?/g) || ['0']).map(Number);
+                return {
+                    id: `${p.id}-${i + 1}`, style_id: p.id, name: it.name, description: {}, price: it.price,
+                    price_min: nums[0], price_max: nums[1] || null, size_kind: it.size, sizes: SHOP.sizes[it.size] || [],
+                    images: it.image ? [it.image] : [], in_stock: true
+                };
+            }))
+        };
+    }
+
+    function setData(d) {
+        PRODUCTS = d.styles;
+        const styles = Object.fromEntries(PRODUCTS.map(p => [p.id, p]));
+        ITEMS = d.items.filter(i => styles[i.style_id]).map(i => ({
+            ...i, key: i.id, style: styles[i.style_id], min: +i.price_min, max: +(i.price_max || i.price_min),
+            price: i.price || money(i.price_min) + (i.price_max ? '-' + money(i.price_max) : ''),
+            size: i.size_kind, sizes: i.sizes || [], images: i.images || []
+        }));
+        byKey = Object.fromEntries(ITEMS.map(i => [i.key, i]));
+        pay = d.settings || {};
+        for (const k of ['telegram', 'whatsapp', 'phone', 'channel']) if (pay[k]) SHOP[k] = pay[k];
+        if (filter.style && !styles[filter.style]) filter.style = 0;
+        const gone = readShared();
+        renderAll();
+        if (gone) { save('cart', cart); toast(t('goneFromCart')); }
+    }
+
+    async function fromDb() {
+        const get = async q => {
+            const res = await fetch(`${DB.url}/rest/v1/${q}`, { headers: { apikey: DB.key }, signal: AbortSignal.timeout(8000) });
+            if (!res.ok) throw new Error(res.status);
+            return res.json();
+        };
+        const [styles, items, settings] = await Promise.all([
+            get('styles?select=*&hidden=is.false&order=sort,id'), get('items?select=*&hidden=is.false&order=sort,id'), get('settings?select=data')
+        ]);
+        return { styles, items, settings: settings[0] ? settings[0].data : {} };
+    }
 
     // ---------- состояние ----------
     const array = v => Array.isArray(v) ? v : [];
     let lang = load('lang', 'ru');
     if (!I18N[lang]) lang = 'ru';
-    let cart, favs;
+    let cart = [], favs = [];
     const readShared = () => {
-        cart = array(load('cart', [])).filter(l => l && byKey[l.key] && l.qty > 0);
+        const saved = array(load('cart', []));
+        cart = saved.filter(l => l && byKey[l.key] && byKey[l.key].in_stock && l.qty > 0);
+        cart.forEach(l => { const s = byKey[l.key].sizes; if (!s.length) l.size = ''; else if (!s.includes(l.size)) l.size = HELP; });
         favs = array(load('favs', [])).filter(k => byKey[k]);
+        return cart.length < saved.length;
     };
-    readShared();
     let client = load('client', {}) || {};
     let draft = null;                       // заказ, готовый к отправке
     const filter = { style: 0, q: '', budget: 0, sort: 'style' };
@@ -40,16 +87,31 @@
     const sum = lines => {
         const a = lines.reduce((s, l) => s + byKey[l.key].min * l.qty, 0);
         const b = lines.reduce((s, l) => s + byKey[l.key].max * l.qty, 0);
-        return a === b ? `$${a}` : `$${a}–$${b}`;
+        return a === b ? money(a) : `${money(a)}–${money(b)}`;
     };
+    // суммы в сумах по курсу из кабинета, каждая вещь округляется до тысячи
+    const uzs = n => Math.round(n * pay.rate / 1000) * 1000;
+    const som = (a, b) => {
+        if (!(pay.rate > 0)) return '';
+        const f = n => String(n).replace(/\B(?=(\d{3})+$)/g, '\u00a0');
+        return `${a === b ? f(a) : f(a) + '–' + f(b)} ${t('som')}`;
+    };
+    const itemSom = it => som(uzs(it.min), uzs(it.max));
+    const sumSom = lines => som(lines.reduce((s, l) => s + uzs(byKey[l.key].min) * l.qty, 0), lines.reduce((s, l) => s + uzs(byKey[l.key].max) * l.qty, 0));
+    const exact = lines => lines.every(l => byKey[l.key].min === byKey[l.key].max);
+    const priceHtml = it => `<span class="price">${esc(it.price)}${itemSom(it) ? `<small>${itemSom(it)}</small>` : ''}</span>`;
     const sizeText = s => s === HELP ? t('helpSize') : s;
 
     // ---------- картинки ----------
+    // фото из кабинета хранятся парой: …-l.jpg (большое) и …-s.jpg (маленькое)
     function pic(p, sizes, own, eager) {
         const src = own || p.image;
-        const alt = esc(nm(p.title));
-        const set = !own && p.photo ? `<source type="image/webp" srcset="${p.photo}-480.webp 480w, ${p.photo}-960.webp 960w" sizes="${sizes}">` : '';
-        return `<picture>${set}<img src="${src}" alt="${alt}" ${eager ? '' : 'loading="lazy"'} decoding="async" style="object-position:${own ? '50% 50%' : p.focus || '50% 50%'}"></picture>`;
+        const alt = esc(own ? '' : nm(p.title));
+        const attr = `alt="${alt}" ${eager ? '' : 'loading="lazy"'} decoding="async" style="object-position:${own ? '50% 50%' : esc(p.focus || '50% 50%')}"`;
+        if (!src) return '';
+        if (/-l\.jpg$/.test(src)) return `<img src="${esc(src)}" srcset="${esc(src.replace(/-l\.jpg$/, '-s.jpg'))} 480w, ${esc(src)} 1200w" sizes="${sizes}" ${attr}>`;
+        const set = !own && p.photo ? `<source type="image/webp" srcset="${esc(p.photo)}-480.webp 480w, ${esc(p.photo)}-960.webp 960w" sizes="${sizes}">` : '';
+        return `<picture>${set}<img src="${esc(src)}" ${attr}></picture>`;
     }
 
     // ---------- витрина ----------
@@ -69,14 +131,25 @@
         return `<button class="icon heart" data-fav="${key}" aria-pressed="${on}" aria-label="${esc(t(on ? 'unfav' : 'fav'))}">${icon('heart')}</button>`;
     }
 
+    const addBtn = it => it.in_stock
+        ? `<button class="btn small" data-go="item/${it.key}" aria-label="${esc(t('add') + ': ' + nm(it.name))}">${esc(t('add'))}</button>`
+        : `<span class="sold">${esc(t('soldOut'))}</span>`;
+
     function row(it, withStyle) {
         return `<li class="item">
-            ${withStyle ? `<span class="thumb">${pic(it.style, '80px', it.image)}</span>` : ''}
+            ${withStyle || it.images.length ? `<span class="thumb">${pic(it.style, '80px', it.images[0])}</span>` : ''}
             <a class="item-name" href="#/item/${it.key}">${esc(nm(it.name))}${withStyle ? `<small>${esc(nm(it.style.title))}</small>` : ''}</a>
-            <span class="price">${esc(it.price)}</span>
-            ${heart(it.key)}
-            <button class="btn small" data-go="item/${it.key}" aria-label="${esc(t('add') + ': ' + nm(it.name))}">${esc(t('add'))}</button>
-        </li>`;
+            ${priceHtml(it)}${heart(it.key)}${addBtn(it)}</li>`;
+    }
+    function card(it) {
+        return `<li class="card"><a class="card-photo" href="#/item/${it.key}" tabindex="-1" aria-hidden="true">${pic(it.style, '(max-width:760px) 50vw, 25vw', it.images[0])}</a>
+            <a class="item-name" href="#/item/${it.key}">${esc(nm(it.name))}</a>
+            <div class="card-line">${priceHtml(it)}${heart(it.key)}</div>${addBtn(it)}</li>`;
+    }
+    // если у всех вещей есть свои фото, показываем карточками
+    function rows(its) {
+        if (its.every(i => i.images.length)) return `<ul class="cards">${its.map(card).join('')}</ul>`;
+        return `<ul class="rows ${its.some(i => i.images.length) ? 'flat' : ''}">${its.map(i => row(i)).join('')}</ul>`;
     }
 
     function renderList() {
@@ -101,8 +174,8 @@
                     <div class="look-body">
                         <h2>${esc(nm(p.title))}</h2>
                         <p class="look-desc">${esc(nm(p.description))}</p>
-                        <ul class="rows">${its.map(it => row(it)).join('')}</ul>
-                        <button class="btn ghost" data-look="${p.id}">${esc(t('wholeLook'))}</button>
+                        ${rows(its)}
+                        ${its.some(i => i.in_stock) ? `<button class="btn ghost" data-look="${p.id}">${esc(t('wholeLook'))}</button>` : ''}
                     </div>
                 </article>` : '';
             }).join('');
@@ -137,6 +210,12 @@
         $$('[data-label]').forEach(el => { el.setAttribute('aria-label', t(el.dataset.label)); if (el.matches('.icon')) el.title = t(el.dataset.label); });
         $$('[data-lang]').forEach(b => b.setAttribute('aria-pressed', b.dataset.lang === lang));
         $('#modelImage').alt = t('founder');
+        $('#channel').href = SHOP.channel;
+        $('#phoneLink').href = 'tel:' + SHOP.phone.replace(/[^\d+]/g, '');
+        $('#phoneLink').textContent = SHOP.phone;
+        $('#tgLink').href = 'https://t.me/' + SHOP.telegram;
+        $('#waLink').href = 'https://wa.me/' + SHOP.whatsapp;
+        if (!PRODUCTS.length) return;       // товары ещё загружаются
         renderPanels(); renderBar(); renderList(); renderCounts(); route();
     }
 
@@ -170,7 +249,7 @@
         <h2 id="panelTitle" tabindex="-1">${esc(title)}</h2>
         <button class="icon" data-act="close" aria-label="${esc(t('close'))}">${icon('x')}</button></header>`;
     const emptyView = (title, text) => `${head(title)}<div class="p-body empty"><p>${esc(text)}</p><button class="btn" data-act="toCatalog">${esc(t('toCatalog'))}</button></div>`;
-    const totalView = lines => `<div class="total"><span>${esc(t('total'))}</span><b>${sum(lines)}</b></div><p class="note">${esc(t('totalNote'))}</p>`;
+    const totalView = lines => `<div class="total"><span>${esc(t('total'))}</span><b>${sum(lines)}${sumSom(lines) ? `<small>${sumSom(lines)}</small>` : ''}</b></div><p class="note">${esc(t(exact(lines) ? 'totalExact' : 'totalNote'))}</p>`;
 
     function sizeGuide(kind) {
         const rows = kind === 'shoes'
@@ -184,38 +263,52 @@
             <p class="note">${esc(t('guideNote'))}</p></details>`;
     }
 
+    const howNote = how => how === 'pickup'
+        ? (pay.pickup ? `${t('pickupAt')}: ${pay.pickup}` : t('pickupNote'))
+        : (pay.delivery || t('deliveryNote'));
+    // оплата переводом: карту показываем, только если данные свежие и сумма точная
+    function payBox(o) {
+        const card = live && pay.card && o.exact;
+        return `<section class="pay"><h3>${esc(t('payTitle'))}</h3>
+            ${card ? `<p>${esc(t('payTo'))}</p><p class="card-no"><b>${esc(pay.card)}</b><button class="btn small ghost" data-act="copyCard">${esc(t('copyCard'))}</button></p>
+            ${pay.holder ? `<p>${esc(pay.holder)}</p>` : ''}<p><b>${esc(o.sumSom || o.sum)}</b>${o.client.how === 'pickup' ? '' : ' ' + esc(t('plusDelivery'))}</p>` : `<p>${esc(t('payLater'))}</p>`}
+            <p>${esc(t('payCheck'))}</p></section>`;
+    }
+
     const views = {
         item(key) {
             const it = byKey[key];
             if (!it) return null;
-            const sizes = SHOP.sizes[it.size];
+            const sizes = it.sizes.length ? it.sizes : null;
+            const about = it.description && nm(it.description);
             const others = ITEMS.filter(o => o.style === it.style && o !== it);
             return `<div class="item-view">
-                <div class="item-photo">${pic(it.style, '(max-width:760px) 100vw, 420px', it.image)}</div>
+                <div class="item-photo${it.images.length > 1 ? ' many' : ''}" ${it.images.length > 1 ? `tabindex="0" role="group" aria-label="${esc(nm(it.name))}"` : ''}>${(it.images.length ? it.images : [null]).map(u => pic(it.style, '(max-width:760px) 100vw, 420px', u)).join('')}</div>
                 <form class="item-form" id="itemForm" data-key="${key}" novalidate>
                     ${head(nm(it.name))}
                     <div class="p-body">
-                        <div class="item-top"><b class="big-price">${esc(it.price)}</b>${heart(key)}
+                        <div class="item-top"><b class="big-price">${esc(it.price)}${itemSom(it) ? `<small>${itemSom(it)}</small>` : ''}</b>${heart(key)}
                             <button type="button" class="icon" data-act="share" aria-label="${esc(t('share'))}">${icon('share')}</button></div>
-                        ${it.image ? '' : `<p class="note">${esc(t('lookPhoto'))}</p>`}
-                        ${sizes ? `<fieldset class="sizes" aria-describedby="sizeErr"><legend>${esc(t('size'))}</legend>
-                            ${sizes.map(s => `<label><input type="radio" name="size" value="${s}"><span>${s}</span></label>`).join('')}
+                        ${about ? `<p class="about-item">${esc(about)}</p>` : ''}
+                        ${it.images.length ? '' : `<p class="note">${esc(t('lookPhoto'))}</p>`}
+                        ${sizes && it.in_stock ? `<fieldset class="sizes" aria-describedby="sizeErr"><legend>${esc(t('size'))}</legend>
+                            ${sizes.map(s => `<label><input type="radio" name="size" value="${esc(s)}"><span>${esc(s)}</span></label>`).join('')}
                             <label><input type="radio" name="size" value="${HELP}"><span>${esc(t('helpSize'))}</span></label></fieldset>
                             <p class="err" id="sizeErr" role="alert"></p>
-                            <p class="note">${esc(t('sizeNote'))}</p>${sizeGuide(it.size)}` : ''}
-                        <div class="buy"><button class="btn" value="add">${esc(t('add'))}</button><button class="btn ghost" value="now">${esc(t('buyNow'))}</button></div>
-                        <h3>${esc(t('completeLook'))}</h3>
-                        <ul class="mini">${others.map(o => `<li><a href="#/item/${o.key}">${esc(nm(o.name))}</a><span class="price">${esc(o.price)}</span></li>`).join('')}</ul>
+                            <p class="note">${esc(t('sizeNote'))}</p>${it.size === 'none' ? '' : sizeGuide(it.size)}` : ''}
+                        ${it.in_stock ? `<div class="buy"><button class="btn" value="add">${esc(t('add'))}</button><button class="btn ghost" value="now">${esc(t('buyNow'))}</button></div>` : `<p class="sold">${esc(t('soldOut'))}</p>`}
+                        ${others.length ? `<h3>${esc(t('completeLook'))}</h3>
+                        <ul class="mini">${others.map(o => `<li><a href="#/item/${o.key}">${esc(nm(o.name))}</a><span class="price">${esc(o.price)}</span></li>`).join('')}</ul>` : ''}
                     </div>
                 </form></div>`;
         },
         cart() {
             if (!cart.length) return emptyView(t('cart'), t('cartEmpty'));
             return `${head(t('cart'))}<div class="p-body"><ul class="lines">${cart.map((l, i) => {
-                const it = byKey[l.key], sizes = SHOP.sizes[it.size];
-                return `<li><span class="thumb">${pic(it.style, '80px', it.image)}</span>
-                    <div class="line-main"><a href="#/item/${l.key}">${esc(nm(it.name))}</a><span class="price">${esc(it.price)}</span>
-                    ${sizes ? `<label class="pick"><span>${esc(t('size'))}</span><select data-size="${i}">${[...sizes, HELP].map(s => `<option value="${s}" ${s === l.size ? 'selected' : ''}>${esc(sizeText(s))}</option>`).join('')}</select></label>` : ''}</div>
+                const it = byKey[l.key], sizes = it.sizes.length ? it.sizes : null;
+                return `<li><span class="thumb">${pic(it.style, '80px', it.images[0])}</span>
+                    <div class="line-main"><a href="#/item/${l.key}">${esc(nm(it.name))}</a>${priceHtml(it)}
+                    ${sizes ? `<label class="pick"><span>${esc(t('size'))}</span><select data-size="${i}">${[...sizes, HELP].map(s => `<option value="${esc(s)}" ${s === l.size ? 'selected' : ''}>${esc(sizeText(s))}</option>`).join('')}</select></label>` : ''}</div>
                     <div class="line-side"><div class="qty" role="group" aria-label="${esc(t('qty'))}">
                         <button data-qty="${i}" data-d="-1" aria-label="${esc(t('less'))}" ${l.qty < 2 ? 'disabled' : ''}>−</button><output>${l.qty}</output><button data-qty="${i}" data-d="1" aria-label="${esc(t('more'))}">+</button></div>
                     <button class="link" data-del="${i}">${esc(t('remove'))}</button></div></li>`;
@@ -233,17 +326,18 @@
                     <label><input type="radio" name="how" value="delivery" ${pickup ? '' : 'checked'}><span>${esc(t('delivery'))}</span></label>
                     <label><input type="radio" name="how" value="pickup" ${pickup ? 'checked' : ''}><span>${esc(t('pickup'))}</span></label></fieldset>
                 <div id="addressBox" ${pickup ? 'hidden' : ''}>${f('address', 'address', 'autocomplete="street-address" maxlength="200"')}</div>
-                <p class="note">${esc(t('deliveryNote'))}</p>
+                <p class="note" id="howNote">${esc(howNote(client.how))}</p>
                 <label class="field"><span>${esc(t('comment'))} <small>${esc(t('optional'))}</small></span><textarea name="comment" rows="3" maxlength="400">${esc(client.comment || '')}</textarea></label>
                 </div><footer class="p-foot">${totalView(cart)}<button class="btn wide">${esc(t('next'))}</button></footer></form>`;
         },
         send() {
             if (!draft) return views.cart();
-            const text = orderText(draft), enc = encodeURIComponent(text);
+            const text = textOf(draft), enc = encodeURIComponent(text);
             return `${head(draft.sent ? t('opened') : t('almost'), draft.sent ? '' : 'checkout')}<div class="p-body">
                 <p class="lead" aria-live="polite">${esc(t(draft.sent ? 'openedText' : 'almostText'))}</p>
                 <a class="btn wide" data-sent href="https://t.me/${SHOP.telegram}?text=${enc}" target="_blank" rel="noopener">${icon('tg')}${esc(t('viaTg'))}</a>
                 <a class="btn wide" data-sent href="https://wa.me/${SHOP.whatsapp}?text=${enc}" target="_blank" rel="noopener">${icon('wa')}${esc(t('viaWa'))}</a>
+                ${payBox(draft)}
                 <p class="note">${esc(t('chatEmpty'))}</p>
                 <button class="btn ghost wide" data-act="copy">${esc(t('copy'))}</button>
                 <pre class="slip" id="slip">${esc(text)}</pre></div>`;
@@ -256,8 +350,8 @@
             if (!list.length) return emptyView(t('orders'), t('ordersEmpty'));
             return `${head(t('orders'))}<div class="p-body">${list.map((o, i) => {
                 const lines = o.lines.filter(l => byKey[l.key]);
-                return `<article class="order"><h3>${esc(o.no)}</h3><p class="note">${new Date(o.at).toLocaleDateString(lang === 'en' ? 'en-GB' : 'ru-RU')}, ${sum(lines)}</p>
-                <ul>${lines.map(l => `<li>${lineText(l)}</li>`).join('')}</ul>
+                return `<article class="order"><h3>${esc(o.no)}</h3><p class="note">${new Date(o.at).toLocaleDateString(lang === 'en' ? 'en-GB' : 'ru-RU')}, ${esc(o.sum || sum(lines))}</p>
+                <ul>${(o.list || lines.map(plainLine)).map(s => `<li>${esc(s)}</li>`).join('')}</ul>
                 <div class="buy"><button class="btn small" data-repeat="${i}">${esc(t('repeat'))}</button><button class="btn small ghost" data-resend="${i}">${esc(t('resend'))}</button></div></article>`;
             }).join('')}</div>`;
         }
@@ -293,23 +387,24 @@
     }
 
     // ---------- заказ ----------
-    function lineText(l) {
+    function plainLine(l) {
         const it = byKey[l.key];
         const size = l.size ? `, ${t('size').toLowerCase()}: ${sizeText(l.size)}` : '';
-        return esc(`${nm(it.name)} (${t('msgLook')}: ${nm(it.style.title)})${size}, ${l.qty} ${t('pcs')}, ${it.price}`);
+        return `${nm(it.name)} (${t('msgLook')}: ${nm(it.style.title)})${size}, ${l.qty} ${t('pcs')}, ${it.price}`;
     }
     function orderText(o) {
-        const plain = s => { const d = document.createElement('textarea'); d.innerHTML = s; return d.value; };
-        const c = o.client;
+        const c = o.client, lines = o.lines.filter(l => byKey[l.key]);
         return [
             t('msgHead'), `${t('msgOrder')} ${o.no}`, '',
-            ...o.lines.filter(l => byKey[l.key]).map((l, i) => `${i + 1}. ${plain(lineText(l))}`), '',
-            `${t('total')}: ${sum(o.lines.filter(l => byKey[l.key]))}`,
+            ...lines.map((l, i) => `${i + 1}. ${plainLine(l)}`), '',
+            `${t('total')}: ${[sum(lines), sumSom(lines)].filter(Boolean).join(', ')}`,
             `${t('name')}: ${c.name}`, `${t('phone')}: ${c.phone}`,
             c.how === 'pickup' ? `${t('how')}: ${t('pickup')}` : `${t('delivery')}: ${c.address}`,
-            ...(c.comment ? [`${t('comment')}: ${c.comment}`] : [])
+            ...(c.comment ? [`${t('comment')}: ${c.comment}`] : []),
+            t('msgPay')
         ].join('\n');
     }
+    const textOf = o => o.text || orderText(o);      // текст и цены фиксируются в момент заказа
     function cleanPhone(raw) {
         const d = raw.replace(/\D/g, '');
         if (d.length === 9) return '+998' + d;
@@ -366,7 +461,7 @@
             return;
         }
         if ((el = hit('[data-look]'))) {
-            ITEMS.filter(i => i.style.id === +el.dataset.look).forEach(i => addLine(i.key, SHOP.sizes[i.size] ? HELP : '', 1));
+            ITEMS.filter(i => i.style.id === +el.dataset.look && i.in_stock).forEach(i => addLine(i.key, i.sizes.length ? HELP : '', 1));
             saveCart(); go('cart'); return toast(t('lookAdded'));
         }
         if ((el = hit('[data-qty]'))) {
@@ -385,7 +480,8 @@
             return setTimeout(route, 300);
         }
         if ((el = hit('[data-repeat]'))) {
-            load('orders', [])[+el.dataset.repeat].lines.filter(l => byKey[l.key]).forEach(l => addLine(l.key, l.size, l.qty));
+            load('orders', [])[+el.dataset.repeat].lines.filter(l => byKey[l.key] && byKey[l.key].in_stock).forEach(l => addLine(l.key, l.size, l.qty));
+            cart.forEach(l => { const s = byKey[l.key].sizes; if (s.length && !s.includes(l.size)) l.size = HELP; });
             saveCart(); return go('cart');
         }
         if ((el = hit('[data-resend]'))) { draft = load('orders', [])[+el.dataset.resend]; return go('send'); }
@@ -396,7 +492,8 @@
             case 'about': e.preventDefault(); return $('#about').scrollIntoView();
             case 'toCatalog': go(''); return toCatalog();
             case 'reset': return resetFilter(0);
-            case 'copy': return copyText(orderText(draft), t('copied'));
+            case 'copy': return copyText(textOf(draft), t('copied'));
+            case 'copyCard': return copyText(pay.card.replace(/\s/g, ''), t('cardCopied'));
             case 'share': {
                 if (navigator.share) return navigator.share({ title: $('#panelTitle').textContent, url: location.href }).catch(() => {});
                 return copyText(location.href, t('linkCopied'));
@@ -415,7 +512,7 @@
         const form = e.target;
         if (form.id === 'itemForm') {
             const it = byKey[form.dataset.key];
-            const size = SHOP.sizes[it.size] ? new FormData(form).get('size') : '';
+            const size = it.sizes.length ? new FormData(form).get('size') : '';
             if (size === null) { $('#sizeErr').textContent = t('pickSize'); return $('input[name=size]', form).focus(); }
             addLine(it.key, size, 1); saveCart();
             if (e.submitter && e.submitter.value === 'now') return go('checkout');
@@ -434,6 +531,7 @@
             if (first) return form.elements[first].focus();
             client = { ...d, phone }; save('client', client);
             draft = { no: orderNo(), at: Date.now(), lines: cart.map(l => ({ ...l })), client: { ...client }, sent: false };
+            Object.assign(draft, { sum: sum(cart), sumSom: sumSom(cart), exact: exact(cart), list: cart.map(plainLine), text: orderText(draft) });
             go('send');
         }
     });
@@ -443,7 +541,7 @@
         if (el.id === 'budget') { filter.budget = +el.value; renderList(); }
         if (el.id === 'sort') { filter.sort = el.value; renderList(); }
         if (el.name === 'size') $('#sizeErr').textContent = '';
-        if (el.name === 'how') $('#addressBox').hidden = el.value === 'pickup';
+        if (el.name === 'how') { $('#addressBox').hidden = el.value === 'pickup'; $('#howNote').textContent = howNote(el.value); }
         if (el.dataset.size) { setSize(+el.dataset.size, el.value); saveCart(); refresh(`[data-size="${el.dataset.size}"]`); }
     });
     // введённое в форме не теряется при закрытии и смене языка
@@ -462,10 +560,19 @@
     addEventListener('storage', e => { if (e.key === 'ms.cart' || e.key === 'ms.favs') { readShared(); renderCounts(); renderList(); if (path() === 'cart' || path() === 'fav') route(); } });
 
     // ---------- запуск ----------
-    $('#channel').href = SHOP.channel;
-    $('#phoneLink').href = 'tel:' + SHOP.phone.replace(/[^\d+]/g, '');
-    $('#phoneLink').textContent = SHOP.phone;
-    $('#tgLink').href = 'https://t.me/' + SHOP.telegram;
-    $('#waLink').href = 'https://wa.me/' + SHOP.whatsapp;
-    renderAll();
+    (async () => {
+        if (!DB.url || !DB.key) return setData(fromFile());
+        const cached = load('data', null);
+        if (cached) setData(cached); else renderAll();
+        try {
+            const fresh = await fromDb();
+            if (!fresh.styles.length) throw new Error('empty');
+            live = true;
+            const same = JSON.stringify(fresh) === JSON.stringify(cached);
+            if (!same) { save('data', fresh); setData(fresh); }
+        } catch (e) {
+            console.warn('База недоступна, показаны сохранённые товары', e);
+            if (!cached) setData(fromFile());
+        }
+    })();
 })();

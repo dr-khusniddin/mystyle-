@@ -1,0 +1,43 @@
+/* Кабинет: дополняет style.css */
+#app { max-width: 62rem; margin: 0 auto; padding: 1rem var(--gap) 5rem; }
+.login { max-width: 24rem; margin: 10vh auto 0; display: grid; gap: 1rem; }
+.tabs { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1.5rem; }
+.tabs button { min-height: 2.75rem; padding: 0 1.1rem; border: 1px solid var(--field); border-radius: 4px; font-weight: 600; }
+.tabs button[aria-pressed="true"] { background: var(--fill); color: var(--on-fill); border-color: var(--fill); }
+.a-bar { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin-bottom: 1.5rem; }
+.group { margin-bottom: 2.5rem; }
+.group h2 { font-size: 1.4rem; margin-bottom: .7rem; }
+.a-row { display: grid; grid-template-columns: 3.5rem minmax(0, 1fr) auto; gap: .3rem 1rem; align-items: center; padding: .7rem 0; border-top: 1px solid var(--line); }
+.a-row .thumb { height: 4.4rem; }
+.a-row button.name { text-align: left; font-weight: 600; font-size: 1.05rem; min-height: 2.75rem; }
+.a-row button.name:hover { text-decoration: underline; }
+.a-row button.name small { display: block; font-weight: 400; color: var(--soft); font-size: .95rem; }
+.a-row.off .thumb, .a-row.off .name { opacity: .55; }
+.a-row .acts { display: flex; align-items: center; }
+.acts .icon:disabled { opacity: .25; }
+.state { color: var(--accent); }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: end; }
+.p-body select { width: 100%; min-height: 3rem; background: var(--ground); }
+.check { display: flex; gap: .7rem; align-items: center; min-height: 2.75rem; font-weight: 600; cursor: pointer; }
+.check input { width: 1.4rem; height: 1.4rem; accent-color: var(--fill); }
+.photos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .7rem; }
+.photos figure { display: grid; gap: .2rem; }
+.photos img { aspect-ratio: 4 / 5; background: var(--band); }
+.photos figcaption { display: flex; justify-content: space-between; font-size: .95rem; }
+.photos .link { font-size: .95rem; text-align: left; }
+.drop { display: grid; place-items: center; aspect-ratio: 4 / 5; border: 2px dashed var(--field); font-weight: 600; cursor: pointer; text-align: center; padding: .5rem; }
+.drop:hover, .drop:focus-within { border-color: var(--accent); color: var(--accent); }
+.drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.p-foot .buy .btn { flex: 1; }
+.btn.danger { background: transparent; color: var(--bad); border-color: var(--bad); }
+.btn.danger:hover { background: var(--bad); color: var(--surface); }
+.btn:disabled { opacity: .5; cursor: wait; }
+#set { display: grid; gap: 1.2rem; max-width: 34rem; }
+#set .field input, #set .field textarea, .login .field input { background: var(--surface); }
+#set h2 { font-size: 1.4rem; margin-top: 1rem; }
+@media (max-width: 760px) {
+    .top { gap: .5rem; padding-right: 1rem; }
+    .logo { font-size: 1.05rem; }
+    .a-row { grid-template-columns: 3.5rem minmax(0, 1fr); }
+    .a-row .acts { grid-column: 2; }
+}
