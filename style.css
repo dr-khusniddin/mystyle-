@@ -216,7 +216,7 @@ th, td { text-align: left; padding: .4rem .3rem; border-bottom: 1px solid var(--
 .field .err { margin-top: .3rem; }
 .slip { font: inherit; font-size: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; border: 1px dashed var(--field); user-select: all; }
 .order { padding-bottom: 1.3rem; border-bottom: 1px solid var(--line); display: grid; gap: .5rem; }
-dialog .flat .item { display: grid; grid-template-columns: auto 1fr auto auto; gap: 0 .7rem; }
+dialog .flat .item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 0 .7rem; }
 dialog .flat .thumb, dialog .flat .heart, dialog .flat .btn, dialog .flat .sold { grid-row: 1 / 3; }
 dialog .item > .price { text-align: left; }
 dialog .flat .item-name { grid-area: 1 / 2; align-self: end; padding: 0; }
@@ -242,9 +242,11 @@ dialog .flat .price { grid-area: 2 / 2; align-self: start; }
     .card .item-name { overflow-wrap: anywhere; }
     .look:nth-child(even) .look-photo { order: 0; }
     .look-photo { width: auto; margin-inline: calc(-1 * var(--gap)); }
-    .item > .price { text-align: left; }
-    .rows .item { display: grid; grid-template-columns: 1fr auto auto; gap: 0 .5rem; }
-    .rows.flat .item { grid-template-columns: auto 1fr auto auto; }
+    .item > .price { text-align: left; white-space: normal; }
+    .item > .btn { white-space: nowrap; }
+    .rows .item-name { overflow-wrap: anywhere; }
+    .rows .item { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 .5rem; }
+    .rows.flat .item { grid-template-columns: auto minmax(0, 1fr) auto auto; }
     .item .thumb, .item .heart, .item .btn, .item .sold { grid-row: 1 / 3; }
     .item .item-name { grid-area: 1 / 1; align-self: end; padding: 0; }
     .item .price { grid-area: 2 / 1; align-self: start; }
