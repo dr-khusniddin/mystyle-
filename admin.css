@@ -2,7 +2,7 @@
 #app { max-width: 62rem; margin: 0 auto; padding: 1rem var(--gap) 5rem; }
 .login { max-width: 24rem; margin: 10vh auto 0; display: grid; gap: 1rem; }
 .tabs { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1.5rem; }
-.tabs button { min-height: 2.75rem; padding: 0 1.1rem; border: 1px solid var(--field); border-radius: 4px; font-weight: 600; }
+.tabs button { min-height: 2.75rem; padding: 0 1.1rem; border: 1px solid var(--field); border-radius: 99px; font-weight: 600; }
 .tabs button[aria-pressed="true"] { background: var(--fill); color: var(--on-fill); border-color: var(--fill); }
 .a-bar { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin-bottom: 1.5rem; }
 .group { margin-bottom: 2.5rem; }

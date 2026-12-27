@@ -5,47 +5,57 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>MyStyle · магазин одежды</title>
     <meta name="description" content="MyStyle — это современный магазин одежды для тех, кто ценит стиль и качество. Выберите вещи и отправьте заказ в Telegram или WhatsApp.">
-    <meta name="theme-color" content="#f4eeea">
+    <meta name="theme-color" content="#04151d">
     <meta property="og:type" content="website">
     <meta property="og:title" content="MyStyle · магазин одежды">
     <meta property="og:description" content="Одежда на любой вкус: от классики до уличной моды.">
     <meta property="og:url" content="https://dr-khusniddin.github.io/mystyle-/">
     <meta property="og:image" content="https://dr-khusniddin.github.io/mystyle-/images/gavkhar.jpg">
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23161412'/%3E%3Cpath d='M11 7 4 11l2.500 5L9 15v10h14V15l2.500 1L28 11l-7-4a5 5 0 0 1-10 0z' fill='%23dcc4a8'/%3E%3C/svg%3E">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2304202c'/%3E%3Cpath d='M11 7 4 11l2.500 5L9 15v10h14V15l2.500 1L28 11l-7-4a5 5 0 0 1-10 0z' fill='%2362c1f2'/%3E%3C/svg%3E">
     <link rel="preload" href="fonts/montserrat-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="style.css">
     <script>
-        try { if (localStorage.getItem('ms.theme') === '"dark"') document.documentElement.dataset.theme = 'dark'; } catch (e) {}
+        try { if (localStorage.getItem('ms.look') === '"light"') document.documentElement.dataset.theme = 'light'; } catch (e) {}
     </script>
 </head>
 <body>
-    <a class="skip" href="#catalog" data-t="skip">Перейти к каталогу</a>
+    <canvas id="silk" aria-hidden="true"></canvas>
+    <a class="skip" href="#/catalog" data-t="skip">Перейти к каталогу</a>
 
     <header class="top">
         <h1 class="logo"><a href="#/" data-act="home"><svg><use href="#i-shirt"/></svg>MyStyle</a></h1>
+        <nav id="nav" class="nav" data-lenis-prevent-touch>
+            <button data-nav="rail" data-t="navRail"></button>
+            <button data-nav="styles" data-t="navStyles"></button>
+            <button data-nav="catalog" data-t="catalog"></button>
+            <button data-nav="how" data-t="navHow"></button>
+            <button data-nav="about" data-t="navAbout"></button>
+            <div class="pill" aria-hidden="true"><span data-for="rail" data-t="navRail"></span><span data-for="styles" data-t="navStyles"></span><span data-for="catalog" data-t="catalog"></span><span data-for="how" data-t="navHow"></span><span data-for="about" data-t="navAbout"></span></div>
+        </nav>
         <div class="langs" role="group" data-label="language">
             <button data-lang="ru" lang="ru" aria-label="Русский">Ру</button>
             <button data-lang="uz" lang="uz" aria-label="O'zbek">O'z</button>
             <button data-lang="en" lang="en" aria-label="English">En</button>
         </div>
-        <nav class="tools">
+        <div class="tools">
             <button class="icon" data-act="theme" data-label="theme"><svg><use href="#i-moon"/></svg></button>
             <button class="icon" data-go="orders" data-label="orders"><svg><use href="#i-box"/></svg></button>
             <button class="icon" data-go="fav" data-label="favs"><svg><use href="#i-heart"/></svg><b id="favCount" hidden></b></button>
             <button class="icon" data-go="cart" data-label="cart"><svg><use href="#i-bag"/></svg><b id="cartCount" hidden></b></button>
-        </nav>
+        </div>
     </header>
 
     <main>
-        <section class="rack" id="rack" hidden></section>
+        <section class="screen" data-screen="rail" hidden><div class="rack" id="rack"></div></section>
 
-        <section class="styles">
-            <h2 class="subhead" data-t="subhead">выберите категорию</h2>
+        <section class="screen styles" data-screen="styles" hidden>
+            <div class="head"><h2 class="title subhead"><span data-t="subhead">выберите категорию</span></h2><div class="stats" data-stats="styles"></div></div>
             <div class="panels" id="panels"></div>
         </section>
 
-        <section class="catalog" id="catalog" tabindex="-1">
-            <div class="bar">
+        <section class="screen catalog" data-screen="catalog" hidden>
+            <div class="head"><h2 class="title"><span data-t="catalog">Каталог</span></h2><div class="stats" data-stats="catalog"></div></div>
+            <div class="bar" data-in>
                 <label class="search">
                     <svg><use href="#i-search"/></svg>
                     <input id="q" type="search" autocomplete="off" enterkeyhint="search" data-ph="search" data-label="search">
@@ -53,21 +63,21 @@
                 <label class="pick"><span data-t="budget">Бюджет</span><select id="budget"></select></label>
                 <label class="pick"><span data-t="sort">Порядок</span><select id="sort"></select></label>
             </div>
-            <div class="chips" id="chips" data-lenis-prevent-touch role="group" data-label="catalog"></div>
-            <div id="list" aria-live="polite"></div>
+            <div class="chips" id="chips" data-in data-lenis-prevent-touch role="group" data-label="catalog"></div>
+            <div id="list" class="looks" aria-live="polite"></div>
         </section>
 
-        <section class="how">
-            <h2 data-t="howTitle">Как заказать</h2>
+        <section class="screen how" data-screen="how" hidden>
+            <div class="head"><h2 class="title"><span data-t="howTitle">Как заказать</span></h2></div>
             <ol>
-                <li><h3 data-t="step1"></h3><p data-t="step1t"></p></li>
-                <li><h3 data-t="step2"></h3><p data-t="step2t"></p></li>
-                <li><h3 data-t="step3"></h3><p data-t="step3t"></p></li>
+                <li data-in><h3 data-t="step1"></h3><p data-t="step1t"></p></li>
+                <li data-in><h3 data-t="step2"></h3><p data-t="step2t"></p></li>
+                <li data-in><h3 data-t="step3"></h3><p data-t="step3t"></p></li>
             </ol>
         </section>
 
-        <section class="about" id="about">
-            <figure>
+        <section class="screen about" data-screen="about" hidden>
+            <figure data-in>
                 <picture>
                     <source type="image/webp" srcset="images/web/gavkhar-960.webp">
                     <img src="images/gavkhar.jpg" width="1024" height="1024" alt="Основательница MyStyle" loading="lazy" id="modelImage">
@@ -75,9 +85,9 @@
                 <figcaption data-t="founder">Основательница MyStyle — Гавхар</figcaption>
             </figure>
             <div>
-                <h2 data-t="aboutTitle">О нас</h2>
-                <p class="lead" data-t="aboutText"></p>
-                <a class="btn" id="channel" target="_blank" rel="noopener"><svg><use href="#i-tg"/></svg><span data-t="telegram"></span></a>
+                <h2 class="title"><span data-t="aboutTitle">О нас</span></h2>
+                <p class="lead" data-in data-t="aboutText"></p>
+                <a class="btn" data-in id="channel" target="_blank" rel="noopener"><svg><use href="#i-tg"/></svg><span data-t="telegram"></span></a>
             </div>
         </section>
     </main>
@@ -87,7 +97,7 @@
         <a id="phoneLink"></a>
         <a id="tgLink" target="_blank" rel="noopener">Telegram</a>
         <a id="waLink" target="_blank" rel="noopener">WhatsApp</a>
-        <a href="#about" data-act="about" data-t="info">info</a>
+        <a href="#/about" data-t="info">info</a>
         <a href="admin.html" rel="nofollow" data-t="seller">Вход для продавца</a>
     </footer>
 
@@ -113,6 +123,7 @@
 
     <script src="vendor/gsap.min.js"></script>
     <script src="vendor/lenis.min.js"></script>
+    <script src="silk.js"></script>
     <script src="motion.js"></script>
     <script src="config.js"></script>
     <script src="products.js"></script>

@@ -123,8 +123,9 @@
     }
 
     // ---------- рейл: вещи, у которых есть фото без фона, по очереди из каждого стиля ----------
+    const railItems = () => ITEMS.filter(i => i.in_stock && i.on_rail !== false && i.colors.some(c => c.cut));
     function renderRail() {
-        const byStyle = PRODUCTS.map(p => ITEMS.filter(i => i.style === p && i.in_stock && i.on_rail !== false && i.colors.some(c => c.cut)));
+        const all = railItems(), byStyle = PRODUCTS.map(p => all.filter(i => i.style === p));
         const list = [];
         for (let n = 0; byStyle.some(s => s[n]); n++) byStyle.forEach(s => s[n] && list.push(s[n]));
         Motion.rail($('#rack'), list.map(i => ({
@@ -136,10 +137,36 @@
         });
     }
 
+    // ---------- экраны ----------
+    const SCREENS = ['rail', 'styles', 'catalog', 'how', 'about'];
+    const TONES = ['#62c1f2', '#2fb8a2', '#ff7a57', '#f1f6f8', '#f3c56b', '#b9a0f2'];
+    const tone = p => TONES[Math.max(0, PRODUCTS.indexOf(p)) % TONES.length];
+    let screen = '', hasRail = false;
+    const screenEl = n => $(`.screen[data-screen="${n}"]`);
+    function markNav(jump) {
+        $$('#nav [data-nav]').forEach(b => { b.hidden = b.dataset.nav === 'rail' && !hasRail; if (b.dataset.nav === screen) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+        $$('#nav .pill span').forEach(s => { s.hidden = s.dataset.for === 'rail' && !hasRail; });
+        const b = $(`#nav [data-nav="${screen}"]`);
+        Motion.pill($('#nav'), b, jump);
+    }
+    function setScreen(name) {
+        if (name === 'rail' && !hasRail) name = 'styles';
+        if (name === screen) return;
+        const old = screen && screenEl(screen);
+        screen = name;
+        markNav(!old);
+        Motion.swap(old, screenEl(name), () => { if (name === 'rail') renderRail(); });
+    }
+    const stat = (n, label, pre = '') => `<div class="stat" data-in><b data-count="${n}" data-pre="${pre}">${pre}${n}</b><span>${esc(label)}</span></div>`;
+    function renderStats() {
+        const min = Math.min(...ITEMS.map(i => i.min));
+        $$('.stats').forEach(el => { el.innerHTML = (el.dataset.stats === 'styles' ? stat(PRODUCTS.length, t('statStyles')) : '') + stat(ITEMS.length, t('statItems')) + stat(min, t('statFrom'), '$'); });
+    }
+
     // ---------- витрина ----------
     function renderPanels() {
         $('#panels').innerHTML = PRODUCTS.map(p => `
-            <button class="panel" data-style="${p.id}">
+            <button class="panel" data-style="${p.id}" data-in style="--c:${tone(p)}">
                 ${pic(p, '(max-width:760px) 50vw, 34vw', null, true)}
                 <span class="panel-text">
                     <span class="panel-name">${esc(nm(p.title))}</span>
@@ -158,13 +185,13 @@
         : `<span class="sold">${esc(t('soldOut'))}</span>`;
 
     function row(it, withStyle) {
-        return `<li class="item">
+        return `<li class="item" data-in style="--c:${tone(it.style)}">
             ${withStyle || it.thumb ? `<span class="thumb">${pic(it.style, '80px', it.thumb)}</span>` : ''}
             <a class="item-name" href="#/item/${it.key}">${esc(nm(it.name))}${withStyle ? `<small>${esc(nm(it.style.title))}</small>` : ''}</a>
             ${priceHtml(it)}${heart(it.key)}${addBtn(it)}</li>`;
     }
     function card(it) {
-        return `<li class="card"><a class="card-photo" href="#/item/${it.key}" tabindex="-1" aria-hidden="true">${pic(it.style, '(max-width:760px) 50vw, 25vw', it.thumb)}</a>
+        return `<li class="card" data-in><a class="card-photo" href="#/item/${it.key}" tabindex="-1" aria-hidden="true">${pic(it.style, '(max-width:760px) 50vw, 25vw', it.thumb)}</a>
             <a class="item-name" href="#/item/${it.key}">${esc(nm(it.name))}</a>
             <div class="card-line">${priceHtml(it)}${heart(it.key)}</div>${addBtn(it)}</li>`;
     }
@@ -174,7 +201,7 @@
         return `<ul class="rows ${its.some(i => i.thumb) ? 'flat' : ''}">${its.map(i => row(i)).join('')}</ul>`;
     }
 
-    function renderList() {
+    function renderList(typing) {
         const q = filter.q.trim().toLowerCase();
         const found = ITEMS.filter(it =>
             (!filter.style || it.style.id === filter.style) &&
@@ -191,8 +218,8 @@
         } else {
             html = PRODUCTS.map(p => {
                 const its = found.filter(it => it.style === p);
-                return its.length ? `<article class="look" id="look-${p.id}">
-                    <div class="look-photo" data-reveal="${p.id}">${pic(p, '(max-width:760px) 100vw, 45vw')}</div>
+                return its.length ? `<article class="look" id="look-${p.id}" data-in style="--c:${tone(p)}">
+                    <div class="look-photo">${pic(p, '(max-width:760px) 100vw, 45vw')}</div>
                     <div class="look-body">
                         <h2>${esc(nm(p.title))}</h2>
                         <p class="look-desc">${esc(nm(p.description))}</p>
@@ -203,7 +230,8 @@
             }).join('');
         }
         $('#list').innerHTML = html;
-        Motion.reveal($$('#list [data-reveal]'));
+        $('#list').classList.toggle('solo', !!filter.style);
+        if (screen === 'catalog' && !typing) Motion.build($('#list'));
     }
 
     function renderBar() {
@@ -239,7 +267,9 @@
         $('#tgLink').href = 'https://t.me/' + SHOP.telegram;
         $('#waLink').href = 'https://wa.me/' + SHOP.whatsapp;
         if (!PRODUCTS.length) return;       // товары ещё загружаются
-        renderRail(); renderPanels(); renderBar(); renderList(); renderCounts(); route();
+        hasRail = railItems().length > 0;
+        if (screen === 'rail') renderRail();
+        renderStats(); renderPanels(); renderBar(); renderList(); renderCounts(); route(); markNav(true);
     }
 
     // ---------- корзина ----------
@@ -388,6 +418,8 @@
 
     function route() {
         const [name, ...args] = path().split('/');
+        if (!PRODUCTS.length) return;
+        if (SCREENS.includes(name)) setScreen(name); else if (!screen) setScreen('rail');
         const html = Object.hasOwn(views, name) ? views[name](...args) : null;
         if (!html) {
             shown = '';
@@ -461,10 +493,6 @@
         toastTimer = setTimeout(() => { el.classList.remove('on'); document.body.append(el); }, 2600);
     }
 
-    function toCatalog(id) {
-        const el = (id && $('#look-' + id)) || $('#catalog');
-        Motion.scrollTo(el);
-    }
     function resetFilter(style) {
         Object.assign(filter, { style, q: '', budget: 0, sort: 'style' });
         $('#q').value = '';
@@ -475,11 +503,12 @@
     document.addEventListener('click', e => {
         const hit = s => e.target.closest(s);
         let el;
-        if (e.target === dlg) return go('');
+        if (e.target === dlg) return go(screen);
         if ((el = hit('a[href^="#/item/"]'))) { e.preventDefault(); return go(el.getAttribute('href').slice(2)); }
         if ((el = hit('[data-go]'))) return go(el.dataset.go);
         if ((el = hit('[data-lang]'))) { lang = el.dataset.lang; save('lang', lang); return renderAll(); }
-        if ((el = hit('[data-style]'))) { resetFilter(0); return toCatalog(el.dataset.style); }
+        if ((el = hit('[data-style]'))) { resetFilter(+el.dataset.style); return go('catalog'); }
+        if ((el = hit('[data-nav]'))) return go(el.dataset.nav);
         if ((el = hit('[data-chip]'))) { filter.style = +el.dataset.chip; renderBar(); renderList(); return $(`[data-chip="${filter.style}"]`).focus({ preventScroll: true }); }
         if ((el = hit('[data-fav]'))) {
             const k = el.dataset.fav, on = !favs.includes(k);
@@ -516,10 +545,9 @@
         if ((el = hit('[data-resend]'))) { draft = load('orders', [])[+el.dataset.resend]; return go('send'); }
         if (!(el = hit('[data-act]'))) return;
         switch (el.dataset.act) {
-            case 'close': return go('');
-            case 'home': e.preventDefault(); go(''); return Motion.scrollTo(0);
-            case 'about': e.preventDefault(); return Motion.scrollTo($('#about'));
-            case 'toCatalog': go(''); return toCatalog();
+            case 'close': return go(screen);
+            case 'home': e.preventDefault(); if (screen === (hasRail ? 'rail' : 'styles')) return Motion.scrollTo(0); return go(hasRail ? 'rail' : 'styles');
+            case 'toCatalog': return go('catalog');
             case 'reset': return resetFilter(0);
             case 'copy': return copyText(textOf(draft), t('copied'));
             case 'copyCard': return copyText(pay.card.replace(/\s/g, ''), t('cardCopied'));
@@ -528,10 +556,10 @@
                 return copyText(location.href, t('linkCopied'));
             }
             case 'theme': {
-                const dark = document.documentElement.dataset.theme !== 'dark';
+                const dark = document.documentElement.dataset.theme === 'light';
                 document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-                $('meta[name="theme-color"]').content = dark ? '#12100e' : '#f4eeea';
-                return save('theme', dark ? 'dark' : 'light');
+                $('meta[name="theme-color"]').content = dark ? '#04151d' : '#dcecf0';
+                return save('look', dark ? 'dark' : 'light');
             }
         }
     });
@@ -579,7 +607,7 @@
     });
     // введённое в форме не теряется при закрытии и смене языка
     document.addEventListener('input', e => {
-        if (e.target.id === 'q') { filter.q = e.target.value; return renderList(); }
+        if (e.target.id === 'q') { filter.q = e.target.value; return renderList(true); }
         const f = e.target.form;
         if (f && f.id === 'orderForm') { client[e.target.name] = e.target.value; save('client', client);
             const err = $('#err-' + e.target.name);
@@ -587,9 +615,11 @@
         }
     });
 
-    dlg.addEventListener('cancel', e => { e.preventDefault(); go(''); });
+    dlg.addEventListener('cancel', e => { e.preventDefault(); go(screen); });
     addEventListener('popstate', route);
     addEventListener('hashchange', route);
+    addEventListener('resize', () => markNav(true));
+    if (document.fonts) document.fonts.ready.then(() => markNav(true));
     addEventListener('storage', e => { if (e.key === 'ms.cart' || e.key === 'ms.favs') { readShared(); renderCounts(); renderList(); if (path() === 'cart' || path() === 'fav') route(); } });
 
     // ---------- запуск ----------

@@ -1,10 +1,11 @@
-// Движение на сайте: плавная прокрутка (Lenis), мягкое появление фото и рейл с одеждой (GSAP)
+// Движение на сайте: плавная прокрутка (Lenis), смена экранов и рейл с одеждой (GSAP)
 (function () {
     'use strict';
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const g = window.gsap;
     const T = calm ? 0 : 1;                     // при «уменьшить движение» всё происходит мгновенно
     let lenis = null;
+    if (g) g.config({ nullTargetWarn: false });
     if (window.Lenis && !calm) lenis = new window.Lenis({ lerp: .075, wheelMultiplier: .9, autoRaf: true });
 
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -17,25 +18,77 @@
         else window.scrollTo({ top: target ? target.getBoundingClientRect().top + scrollY + offset : 0 });
     }
 
-    // каждое фото мягко появляется один раз
-    const seen = new Set();
+    // ---------- смена экранов: старый гаснет, новый собирается по частям ----------
     const io = g && !calm && 'IntersectionObserver' in window ? new IntersectionObserver(list => {
-        list.filter(e => e.isIntersecting).forEach(e => {
-            io.unobserve(e.target);
-            g.to(e.target, { opacity: 1, duration: 1.4, ease: 'power1.out', clearProps: 'opacity' });
-        });
-    }, { rootMargin: '0px 0px -12% 0px' }) : null;
-    function reveal(els) {
-        if (!io) return;
-        els.forEach(el => {
-            const id = el.dataset.reveal;
-            if (seen.has(id)) return;
-            seen.add(id);
-            if (el.getBoundingClientRect().top < innerHeight * .9) return;       // уже на экране
-            g.set(el, { opacity: 0 });
-            io.observe(el);
+        const now = list.filter(e => e.isIntersecting).map(e => e.target);
+        now.forEach(el => io.unobserve(el));
+        if (now.length) rise(now, 0);
+    }, { rootMargin: '0px 0px -8% 0px' }) : null;
+    const from = { autoAlpha: 0, y: 38, rotationX: -14, transformPerspective: 900, transformOrigin: '50% 100%' };
+    function rise(els, delay) {
+        g.to(els, { autoAlpha: 1, y: 0, rotationX: 0, duration: .95, delay, ease: 'power3.out', stagger: { amount: Math.min(.95, els.length * .07) }, overwrite: true, clearProps: 'opacity,visibility,transform' });
+    }
+    function settle(root) {
+        if (!g) return;
+        root.querySelectorAll('[data-in]').forEach(el => { if (io) io.unobserve(el); g.killTweensOf(el); g.set(el, { clearProps: 'opacity,visibility,transform' }); });
+    }
+    function build(root, delay = 0) {
+        if (!g || calm) return;
+        settle(root);
+        const els = [...root.querySelectorAll('[data-in]')], first = els.filter(el => el.getBoundingClientRect().top < innerHeight);
+        g.set(els, from);
+        rise(first, delay);
+        els.filter(el => !first.includes(el)).forEach(el => io ? io.observe(el) : g.set(el, { clearProps: 'all' }));
+    }
+    function count(root) {
+        root.querySelectorAll('[data-count]').forEach(el => {
+            const n = +el.dataset.count, pre = el.dataset.pre || '', o = { v: 0 };
+            if (!g || calm) { el.textContent = pre + n; return; }
+            g.to(o, { v: n, duration: 1.5, delay: .25, ease: 'power3.out', onUpdate: () => { el.textContent = pre + Math.round(o.v); } });
         });
     }
+    let turn = 0;
+    function swap(old, next, ready) {
+        const my = ++turn;
+        const show = () => {
+            if (my !== turn) return;
+            document.querySelectorAll('.screen').forEach(s => { if (s !== next) { s.hidden = true; settle(s); } });
+            if (g) { g.killTweensOf(next); g.set(next, { clearProps: 'opacity' }); }
+            next.hidden = false;
+            if (lenis) lenis.scrollTo(0, { immediate: true, force: true }); else window.scrollTo(0, 0);
+            ready();
+            if (g && !calm) g.fromTo(next.querySelectorAll('.title > span'), { yPercent: 115 }, { yPercent: 0, duration: 1.05, ease: 'power3.out', clearProps: 'transform' });
+            build(next, .12);
+            count(next);
+        };
+        if (!old || old === next || !g || calm) return show();
+        g.to(old, { opacity: 0, duration: .38, ease: 'power1.in', overwrite: true, onComplete: () => { show(); g.set(old, { clearProps: 'opacity' }); } });
+    }
+
+    // «таблетка» меню: передний край бежит быстрее заднего, поэтому она тянется
+    const pillAt = new WeakMap();
+    function pill(nav, btn, jump) {
+        const layer = nav.querySelector('.pill');
+        if (!btn || !btn.offsetWidth) return;
+        const L = btn.offsetLeft, R = nav.scrollWidth - L - btn.offsetWidth;
+        const p = pillAt.get(nav) || { l: L, r: R, fresh: true };
+        pillAt.set(nav, p);
+        const put = () => { layer.style.clipPath = `inset(0 ${p.r}px 0 ${p.l}px round 99px)`; };
+        if (!g || calm || jump || p.fresh) { if (g) g.killTweensOf(p); p.l = L; p.r = R; p.fresh = false; return put(); }
+        const right = L > p.l;
+        g.killTweensOf(p);
+        g.to(p, { l: L, duration: right ? .85 : .42, ease: 'power3.out', onUpdate: put });
+        g.to(p, { r: R, duration: right ? .42 : .85, ease: 'power3.out', onUpdate: put });
+    }
+
+    // кольцо вокруг курсора при нажатии
+    if (g && !calm) addEventListener('pointerdown', e => {
+        if (e.pointerType !== 'mouse') return;
+        const dot = document.createElement('i'), box = document.querySelector('dialog[open]') || document.body;
+        dot.className = 'ring'; dot.style.left = e.clientX + 'px'; dot.style.top = e.clientY + 'px';
+        box.append(dot);
+        g.fromTo(dot, { scale: .35, opacity: .95 }, { scale: 1.25, opacity: 0, duration: .75, ease: 'power2.out', onComplete: () => dot.remove() });
+    }, true);
 
     // ---------- рейл ----------
     let clean = null;
@@ -178,5 +231,5 @@
         root.dataset.shown = '1';
     }
 
-    window.Motion = { lock, scrollTo, reveal, rail };
+    window.Motion = { lock, scrollTo, rail, swap, build, pill };
 })();
