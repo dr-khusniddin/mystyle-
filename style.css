@@ -156,6 +156,15 @@ img.cut { object-fit: contain; background: var(--band); padding: 6%; }
 .sizes.colors span { display: flex; align-items: center; gap: .5rem; }
 .colors i { width: 1.1rem; height: 1.1rem; border-radius: 50%; border: 1px solid var(--field); }
 
+/* кнопка продавца на витрине */
+.screen[data-screen="rail"] { position: relative; }
+.rack-seller { position: absolute; z-index: 61; left: var(--gap); bottom: 1.6rem; }
+.rack-seller .btn { background: var(--surface); }
+.rack-seller .btn:hover { background: var(--fill); }
+.empty-rack { position: relative; left: 0; bottom: 0; min-height: calc(100svh - 11rem); display: grid; justify-items: center; align-content: center; gap: 1rem; padding: 6rem 1.2rem 3rem; text-align: center; }
+.empty-rack p { max-width: 32em; color: var(--soft); }
+.empty-rack .btn { background: var(--fill); }
+
 /* шесть стилей */
 .subhead > span::first-letter, .panel-meta::first-letter { text-transform: uppercase; }
 .panels { display: flex; gap: .8rem; height: max(27rem, calc(100svh - 19rem)); }
@@ -329,6 +338,7 @@ dialog .flat .price { grid-area: 2 / 2; align-self: start; }
     .tools .icon { width: 2.5rem; }
     .rack { height: min(calc(100svh - 7rem), calc(118vw + 11rem)); }
     .rack-tags { top: 4.6rem; }
+    .rack-seller:not(.empty-rack) { position: static; display: grid; justify-items: center; padding-bottom: 1.6rem; }
     .panels { display: grid; grid-template-columns: 1fr 1fr; height: auto; gap: .6rem; }
     .top::before { opacity: .95; }
     .title { font-size: 2rem; }

@@ -154,5 +154,7 @@
         for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 230) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
         return n ? [r / n, g / n, b / n].map(Math.round) : [128, 128, 128];
     }
-    window.Cutout = { open, mask, result, tone, load };
+    // запасной вариант: оставить фото целиком, фон сотрут кистью
+    function full(src) { const c = canvas(src.width, src.height), x = ctx(c); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); return c; }
+    window.Cutout = { full, open, mask, result, tone, load };
 })();

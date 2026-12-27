@@ -125,7 +125,12 @@
     // ---------- рейл: вещи, у которых есть фото без фона, по очереди из каждого стиля ----------
     const railItems = () => ITEMS.filter(i => i.in_stock && i.on_rail !== false && i.colors.some(c => c.cut));
     function renderRail() {
-        const all = railItems(), byStyle = PRODUCTS.map(p => all.filter(i => i.style === p));
+        const all = railItems();
+        const box = $('#rackSeller');
+        box.hidden = !seller;
+        box.className = all.length ? 'rack-seller' : 'rack-seller empty-rack';
+        if (seller) box.innerHTML = `${all.length ? '' : `<div class="rack-bar"></div><h2>${esc(t('railEmpty'))}</h2><p>${esc(t('railEmptyText'))}</p>`}<a class="btn${all.length ? ' small ghost' : ''}" href="admin.html">${esc(t('railAdd'))}</a>`;
+        const byStyle = PRODUCTS.map(p => all.filter(i => i.style === p));
         const list = [];
         for (let n = 0; byStyle.some(s => s[n]); n++) byStyle.forEach(s => s[n] && list.push(s[n]));
         Motion.rail($('#rack'), list.map(i => ({
@@ -141,7 +146,9 @@
     const SCREENS = ['rail', 'styles', 'catalog', 'how', 'about'];
     const TONES = ['#62c1f2', '#2fb8a2', '#ff7a57', '#f1f6f8', '#f3c56b', '#b9a0f2'];
     const tone = p => TONES[Math.max(0, PRODUCTS.indexOf(p)) % TONES.length];
-    let screen = '', hasRail = false;
+    let screen = '', hasRail = false, auto = true;
+    // продавец, который вошёл в кабинет на этом устройстве, видит на витрине кнопку «Добавить одежду»
+    const seller = (() => { try { return !!DB.url && !!localStorage.getItem(`sb-${new URL(DB.url).hostname.split('.')[0]}-auth-token`); } catch (e) { return false; } })();
     const screenEl = n => $(`.screen[data-screen="${n}"]`);
     function markNav(jump) {
         $$('#nav [data-nav]').forEach(b => { b.hidden = b.dataset.nav === 'rail' && !hasRail; if (b.dataset.nav === screen) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
@@ -267,7 +274,7 @@
         $('#tgLink').href = 'https://t.me/' + SHOP.telegram;
         $('#waLink').href = 'https://wa.me/' + SHOP.whatsapp;
         if (!PRODUCTS.length) return;       // товары ещё загружаются
-        hasRail = railItems().length > 0;
+        hasRail = seller || railItems().length > 0;
         if (screen === 'rail') renderRail();
         renderStats(); renderPanels(); renderBar(); renderList(); renderCounts(); route(); markNav(true);
     }
@@ -356,6 +363,7 @@
                             <p class="err" id="sizeErr" role="alert"></p>
                             <p class="note">${esc(t('sizeNote'))}</p>${it.size === 'none' ? '' : sizeGuide(it.size)}` : ''}
                         ${it.in_stock ? `<div class="buy"><button class="btn" value="add">${esc(t('add'))}</button><button class="btn ghost" value="now">${esc(t('buyNow'))}</button></div>` : `<p class="sold">${esc(t('soldOut'))}</p>`}
+                        ${seller ? `<a class="btn ghost" href="admin.html#edit-${it.key}">${esc(t('sellerEdit'))}</a>` : ''}
                         ${others.length ? `<h3>${esc(t('completeLook'))}</h3>
                         <ul class="mini">${others.map(o => `<li><a href="#/item/${o.key}">${esc(nm(o.name))}</a><span class="price">${esc(o.price)}</span></li>`).join('')}</ul>` : ''}
                     </div>
@@ -419,7 +427,8 @@
     function route() {
         const [name, ...args] = path().split('/');
         if (!PRODUCTS.length) return;
-        if (SCREENS.includes(name)) setScreen(name); else if (!screen) setScreen('rail');
+        if (SCREENS.includes(name)) { auto = false; setScreen(name); }
+        else if (!screen || (auto && !name && hasRail)) setScreen('rail');       // стартовый экран, пока человек сам не выбрал другой
         const html = Object.hasOwn(views, name) ? views[name](...args) : null;
         if (!html) {
             shown = '';

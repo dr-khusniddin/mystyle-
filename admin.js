@@ -18,7 +18,7 @@
     const db = window.supabase.createClient(cfg.url, cfg.key);
 
     let styles = [], items = [], settings = {};
-    let tab = 'items', query = '';
+    let tab = 'rail', query = '';
     let edit = null;                 // открытая форма: { type, row, photos, removed, dirty }
 
     // ---------- сообщения ----------
@@ -61,6 +61,8 @@
             await reload();
             $('#logout').hidden = false;
             render();
+            const m = location.hash.match(/^#edit-([a-z0-9-]+)$/);
+            if (m) { history.replaceState(null, '', location.pathname); if (items.some(i => i.id === m[1])) open('item', m[1]); }
         } catch (e) { loginView(explain(e)); }
     }
 
@@ -87,9 +89,30 @@
     };
 
     function render() {
-        const tabs = [['items', 'Вещи'], ['styles', 'Стили'], ['settings', 'Настройки']];
+        const tabs = [['rail', 'Витрина'], ['items', 'Все вещи'], ['styles', 'Стили'], ['settings', 'Настройки']];
         app.innerHTML = `<div class="tabs" role="group" aria-label="Раздел">${tabs.map(([k, l]) => `<button data-tab="${k}" aria-pressed="${tab === k}">${l}</button>`).join('')}</div><div id="view"></div>`;
-        ({ items: itemsView, styles: stylesView, settings: settingsView })[tab]();
+        ({ rail: railView, items: itemsView, styles: stylesView, settings: settingsView })[tab]();
+    }
+
+    const onRail = i => i.colors.some(c => c.cut);
+    function railView() {
+        const up = items.filter(i => onRail(i) && i.on_rail && i.in_stock && !i.hidden), off = items.filter(i => onRail(i) && !up.includes(i)), none = items.filter(i => !onRail(i));
+        const cell = (i, on) => `<li class="shelf"><button data-edit="item" data-id="${esc(i.id)}" aria-label="Изменить: ${esc(i.name.ru)}"><img src="${esc(i.colors.find(c => c.cut).cut)}" alt="" loading="lazy"></button>
+            <b>${esc(i.name.ru)}</b><span class="note">${priceOf(i)}${i.colors.length > 1 ? `, цветов: ${i.colors.length}` : ''}</span>
+            ${on ? `<button class="link" data-shelf="${esc(i.id)}" data-on="">Снять с витрины</button>` : `<button class="link" data-shelf="${esc(i.id)}" data-on="1">Вернуть на витрину</button>`}</li>`;
+        $('#view').innerHTML = `<div class="add-big"><h2>Добавить одежду на витрину</h2>
+            <p>Повесьте вещь на вешалку у ровной стены и снимите её целиком, спереди. Фон уберётся сам.</p>
+            <label class="btn pickfile">Выбрать фото или снять<input type="file" id="quickFile" accept="image/*"></label></div>
+            <section class="group"><h2>Сейчас на витрине${up.length ? `: ${up.length}` : ''}</h2>${up.length ? `<ul class="shelves">${up.map(i => cell(i, true)).join('')}</ul>` : '<p class="note">Пока пусто. Добавьте первую вещь, и раздел «Витрина» появится на сайте у всех.</p>'}</section>
+            ${off.length ? `<section class="group"><h2>Сняты с витрины</h2><ul class="shelves">${off.map(i => cell(i, false)).join('')}</ul></section>` : ''}
+            ${none.length ? `<section class="group"><h2>Есть в каталоге, но без фото</h2><p class="note" style="margin-bottom:.7rem">Если вы снимаете одну из этих вещей, нажмите рядом с ней. Название и цена уже заполнены.</p>${none.map(i => `<div class="a-row slim"><span><b>${esc(i.name.ru)}</b><small>${esc((styles.find(s => s.id === i.style_id) || { title: {} }).title.ru)}, ${priceOf(i)}</small></span><label class="btn small ghost pickfile">Добавить фото<input type="file" data-photo-for="${esc(i.id)}" accept="image/*" aria-label="Добавить фото: ${esc(i.name.ru)}"></label></div>`).join('')}</section>` : ''}`;
+    }
+    async function shelf(id, on) {
+        try {
+            must(await db.from('items').update(on ? { on_rail: true, in_stock: true, hidden: false } : { on_rail: false }).eq('id', id).select().single());
+            toast(on ? 'Вещь снова на витрине' : 'Снято с витрины. В каталоге вещь осталась');
+        } catch (e) { toast(explain(e)); }
+        await reload(); render();
     }
 
     function itemsView() {
@@ -104,7 +127,7 @@
             const list = all.filter(i => !q || Object.values(i.name).some(n => String(n).toLowerCase().includes(q)));
             if (!list.length && q) return '';
             return `<section class="group"><h2>${esc(s.title.ru)}</h2>${list.map(i => {
-                const notes = [i.hidden && 'скрыта', !i.in_stock && 'нет в наличии', !thumbOf(i) && 'нет фото', !i.colors.some(c => c.cut) && 'нет на рейле', i.price_max && 'цена не точная'].filter(Boolean);
+                const notes = [i.hidden && 'скрыта', !i.in_stock && 'нет в наличии', !thumbOf(i) && 'нет фото', !i.colors.some(c => c.cut) && 'нет на витрине', i.price_max && 'цена не точная'].filter(Boolean);
                 return `<div class="a-row ${i.hidden || !i.in_stock ? 'off' : ''}"><span class="thumb">${img(thumbOf(i))}</span>
                     <button class="name" data-edit="item" data-id="${esc(i.id)}">${esc(i.name.ru)}<small>${priceOf(i)}${notes.length ? `, <span class="state">${notes.join(', ')}</span>` : ''}</small></button>
                     <span class="acts">${q ? '' : arrows('item', i, all)}<button class="btn small ghost" data-edit="item" data-id="${esc(i.id)}">Изменить</button></span></div>`;
@@ -171,17 +194,23 @@
         const val = (o, l) => (o && o[l]) || '';
         const names = (key, label, req) => LANGS.map(([l, n]) => field(`${key}_${l}`, `${label} ${n}`, val(r[key], l), 'maxlength="80" autocomplete="off"', l === 'ru' ? '' : req ? 'Если пусто, покажем русское.' : '')).join('');
         const common = `<div><b>Фото</b><div class="photos" id="photos"></div></div>`;
-        const rail = `<div><b>Цвета и фото для рейла</b><p class="note" style="margin:.3rem 0 .7rem">Снимите вещь целиком, спереди, на вешалке у ровной стены. Фон уберётся сам. На каждый цвет нужно своё фото.</p><div id="colors"></div></div>
-            <label class="check"><input type="checkbox" name="on_rail" ${r.on_rail === false ? '' : 'checked'}>Показывать на рейле</label>`;
-        const body = type === 'item' ? `${rail}${common.replace('<b>Фото</b>', '<b>Другие фото</b>')}
+        const rail = `<div><b>Фото для витрины</b><p class="note" style="margin:.3rem 0 .7rem">Есть в другом цвете? Добавьте ещё одно фото.</p><div id="colors"></div></div>`;
+        const railCheck = `<label class="check"><input type="checkbox" name="on_rail" ${r.on_rail === false ? '' : 'checked'}>Показывать на витрине</label>`;
+        const split = names('name', 'Название', true).split('</label>');
+        const body = type === 'item' ? `${rail}
+            ${split[0]}</label>
             <label class="field"><span>Стиль</span><select name="style_id">${styles.map(s => `<option value="${s.id}" ${s.id === r.style_id ? 'selected' : ''}>${esc(s.title.ru)}</option>`).join('')}</select></label>
-            ${names('name', 'Название', true)}
             <div class="two">${field('price_min', 'Цена, $', r.price_min, 'inputmode="decimal" autocomplete="off"')}${field('price_max', 'До, $', r.price_max, 'inputmode="decimal" autocomplete="off"')}</div>
             <p class="note">Для точной цены оставьте «До» пустым. Номер карты покупатель увидит, только когда у всех вещей в заказе точная цена.</p>
             <label class="field"><span>Тип размеров</span><select name="size_kind">${[['clothes', 'Одежда'], ['shoes', 'Обувь'], ['none', 'Без таблицы размеров']].map(([k, l]) => `<option value="${k}" ${k === (r.size_kind || 'clothes') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
             <fieldset class="sizes" id="sizes"></fieldset>
+            <details class="more"><summary>Ещё: описание, переводы, другие фото</summary><div>
             <div class="two">${field('own_size', 'Другой размер', '', 'maxlength="12" autocomplete="off"')}<button type="button" class="btn ghost" data-act="ownSize">Добавить размер</button></div>
+            ${split.slice(1).join('</label>')}
+            ${common.replace('<b>Фото</b>', '<b>Другие фото: на человеке, детали</b>')}
             ${LANGS.map(([l, n]) => `<label class="field"><span>Описание ${n}</span><textarea name="description_${l}" rows="2" maxlength="1000">${esc(val(r.description, l))}</textarea></label>`).join('')}
+            </div></details>
+            ${railCheck}
             <label class="check"><input type="checkbox" name="in_stock" ${r.in_stock === false ? '' : 'checked'}>Есть в наличии</label>
             <label class="check"><input type="checkbox" name="visible" ${r.hidden ? '' : 'checked'}>Показывать в магазине</label>`
             : `${common}${names('title', 'Название', true)}${names('description', 'Описание', true)}
@@ -209,7 +238,7 @@
             <div><label class="field"><span>Цвет</span><select data-cname="${i}">${COLORS.map((k, n) => `<option value="${n}" ${k[0] === c.name.ru ? 'selected' : ''}>${k[0]}</option>`).join('')}</select></label>
             <label class="hex">Оттенок бирки <input type="color" data-chex="${i}" value="${esc(c.hex)}"></label>
             <div class="color-acts">${c.src ? `<button type="button" class="link" data-brush="${i}">Поправить края</button>` : ''}<button type="button" class="link" data-cdrop="${i}">Убрать</button></div></div></div>`).join('')
-            + `<label class="drop wide-drop"><span id="cutText">${edit.colors.length ? 'Добавить ещё цвет' : 'Добавить фото для рейла'}</span><input type="file" id="cutFile" accept="image/*"></label>`;
+            + `<label class="drop wide-drop"><span id="cutText">${edit.colors.length ? 'Добавить ещё цвет' : 'Добавить фото для витрины'}</span><input type="file" id="cutFile" accept="image/*"></label>`;
     }
     async function addColor(file) {
         const mine = edit, box = $('.wide-drop'), say = s => { const el = $('#cutText'); if (el) el.textContent = s; };
@@ -218,7 +247,9 @@
         try {
             say('Убираю фон. В первый раз это дольше');
             await new Promise(ok => setTimeout(ok, 60));       // даём показать надпись
-            const src = await Cutout.open(file), mask = await Cutout.mask(src);
+            const src = await Cutout.open(file);
+            let mask, byHand = false;
+            try { mask = await Cutout.mask(src); } catch (e) { console.warn(e); mask = Cutout.full(src); byHand = true; }
             const { blob, hung } = await Cutout.result(src, mask);
             if (edit !== mine) return;
             const [r, g, b] = Cutout.tone(src, mask), hex = '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
@@ -226,6 +257,7 @@
             const near = COLORS.slice(vivid ? 3 : 0, -1).map(k => [k, [1, 3, 5].reduce((s, p, n) => s + (parseInt(k[3].substr(p, 2), 16) - [r, g, b][n]) ** 2, 0)]).sort((x, y) => x[1] - y[1])[0][0];
             edit.colors.push({ id: 'c' + newId().slice(-7), name: { ru: near[0], uz: near[1], en: near[2] }, hex, blob, hung, src, mask, preview: URL.createObjectURL(blob) });
             edit.dirty = true;
+            if (byHand) toast('Фон не убрался сам. Нажмите «Поправить края» и сотрите его пальцем');
         } catch (e) { toast(explain(e)); }
         mine.cutting = false;
         if (edit === mine) drawColors();
@@ -390,7 +422,7 @@
             } catch (e) { await dropFiles(uploaded); throw e; }
             await dropFiles(edit.removed);
             shut();
-            toast('Сохранено. В магазине изменения уже видны');
+            toast(isItem && row.colors.length && row.on_rail && row.in_stock && !row.hidden ? 'Готово, вещь уже на витрине сайта' : 'Сохранено. В магазине изменения уже видны');
             await reload(); render();
         });
     }
@@ -438,6 +470,8 @@
         const hit = s => e.target.closest(s);
         let el;
         if ((el = hit('[data-tab]'))) { tab = el.dataset.tab; return render(); }
+        if (hit('.pickfile, .wide-drop')) Cutout.load().catch(() => {});       // пока выбирают фото, программа уже загружается
+        if ((el = hit('[data-shelf]'))) return shelf(el.dataset.shelf, !!el.dataset.on);
         if ((el = hit('[data-new]'))) return open(el.dataset.new);
         if ((el = hit('[data-edit]'))) return open(el.dataset.edit, el.dataset.id);
         if ((el = hit('[data-move]'))) return move(el.dataset.move, el.dataset.id, +el.dataset.d);
@@ -481,6 +515,7 @@
     document.addEventListener('change', e => {
         const el = e.target;
         if (el.id === 'file') return addFiles([...el.files]);
+        if (el.id === 'quickFile' || el.dataset.photoFor) { const f = el.files[0]; el.value = ''; if (f) { open('item', el.dataset.photoFor); if (edit) addColor(f); } return; }
         if (!edit) return;
         if (el.id === 'cutFile') return addColor(el.files[0]);
         edit.dirty = true;
