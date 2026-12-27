@@ -57,6 +57,8 @@ create table if not exists public.items (
     size_kind text not null default 'none' check (size_kind in ('clothes', 'shoes', 'none')),
     sizes text[] not null default '{}',
     images text[] not null default '{}',
+    colors jsonb not null default '[]' check (jsonb_typeof(colors) = 'array'),
+    on_rail boolean not null default true,
     in_stock boolean not null default true,
     hidden boolean not null default false,
     sort integer not null default 0
@@ -102,7 +104,7 @@ create policy "admin update" on public.settings for update to authenticated usin
 
 -- ---------- хранилище фото ----------
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('photos', 'photos', true, 5242880, array['image/jpeg'])
+values ('photos', 'photos', true, 5242880, array['image/jpeg', 'image/png', 'image/webp'])
 on conflict (id) do nothing;
 
 drop policy if exists "photos admin read" on storage.objects;

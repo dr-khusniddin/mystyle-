@@ -30,7 +30,7 @@
                 return {
                     id: `${p.id}-${i + 1}`, style_id: p.id, name: it.name, description: {}, price: it.price,
                     price_min: nums[0], price_max: nums[1] || null, size_kind: it.size, sizes: SHOP.sizes[it.size] || [],
-                    images: it.image ? [it.image] : [], in_stock: true
+                    images: it.image ? [it.image] : [], colors: it.colors || [], in_stock: true
                 };
             }))
         };
@@ -42,7 +42,8 @@
         ITEMS = d.items.filter(i => styles[i.style_id]).map(i => ({
             ...i, key: i.id, style: styles[i.style_id], min: +i.price_min, max: +(i.price_max || i.price_min),
             price: i.price || money(i.price_min) + (i.price_max ? '-' + money(i.price_max) : ''),
-            size: i.size_kind, sizes: i.sizes || [], images: i.images || []
+            size: i.size_kind, sizes: i.sizes || [], images: i.images || [], colors: i.colors || [],
+            thumb: (i.images || [])[0] || (i.colors || []).map(c => c.cut).find(Boolean)
         }));
         byKey = Object.fromEntries(ITEMS.map(i => [i.key, i]));
         pay = d.settings || {};
@@ -73,7 +74,7 @@
     const readShared = () => {
         const saved = array(load('cart', []));
         cart = saved.filter(l => l && byKey[l.key] && byKey[l.key].in_stock && l.qty > 0);
-        cart.forEach(l => { const s = byKey[l.key].sizes; if (!s.length) l.size = ''; else if (!s.includes(l.size)) l.size = HELP; });
+        cart.forEach(l => { const s = byKey[l.key].sizes; if (!s.length) l.size = ''; else if (!s.includes(l.size)) l.size = HELP; fixColor(l); });
         favs = array(load('favs', [])).filter(k => byKey[k]);
         return cart.length < saved.length;
     };
@@ -100,6 +101,12 @@
     const sumSom = lines => som(lines.reduce((s, l) => s + uzs(byKey[l.key].min) * l.qty, 0), lines.reduce((s, l) => s + uzs(byKey[l.key].max) * l.qty, 0));
     const exact = lines => lines.every(l => byKey[l.key].min === byKey[l.key].max);
     const priceHtml = it => `<span class="price">${esc(it.price)}${itemSom(it) ? `<small>${itemSom(it)}</small>` : ''}</span>`;
+    // цвет вещи в корзине: если такого больше нет, берём первый
+    function fixColor(l) {
+        const cs = byKey[l.key].colors;
+        if (!cs.some(c => c.id === l.color)) l.color = cs.length ? cs[0].id : '';
+    }
+    const colorName = l => { const c = byKey[l.key].colors.find(c => c.id === l.color); return c ? nm(c.name) : ''; };
     const sizeText = s => s === HELP ? t('helpSize') : s;
 
     // ---------- картинки ----------
@@ -109,9 +116,24 @@
         const alt = esc(own ? '' : nm(p.title));
         const attr = `alt="${alt}" ${eager ? '' : 'loading="lazy"'} decoding="async" style="object-position:${own ? '50% 50%' : esc(p.focus || '50% 50%')}"`;
         if (!src) return '';
+        if (/-c\.(png|webp)$/.test(src)) return `<img class="cut" src="${esc(src)}" alt="${alt}" loading="lazy" decoding="async">`;
         if (/-l\.jpg$/.test(src)) return `<img src="${esc(src)}" srcset="${esc(src.replace(/-l\.jpg$/, '-s.jpg'))} 480w, ${esc(src)} 1200w" sizes="${sizes}" ${attr}>`;
         const set = !own && p.photo ? `<source type="image/webp" srcset="${esc(p.photo)}-480.webp 480w, ${esc(p.photo)}-960.webp 960w" sizes="${sizes}">` : '';
         return `<picture>${set}<img src="${esc(src)}" ${attr}></picture>`;
+    }
+
+    // ---------- рейл: вещи, у которых есть фото без фона, по очереди из каждого стиля ----------
+    function renderRail() {
+        const byStyle = PRODUCTS.map(p => ITEMS.filter(i => i.style === p && i.in_stock && i.on_rail !== false && i.colors.some(c => c.cut)));
+        const list = [];
+        for (let n = 0; byStyle.some(s => s[n]); n++) byStyle.forEach(s => s[n] && list.push(s[n]));
+        Motion.rail($('#rack'), list.map(i => ({
+            key: i.key, name: nm(i.name), price: i.price, som: itemSom(i), sized: i.sizes.length > 0,
+            colors: i.colors.filter(c => c.cut).map(c => ({ id: c.id, name: nm(c.name), hex: c.hex, cut: c.cut, hung: c.hung }))
+        })), {
+            buy: (key, color) => go(`item/${key}/${color}`),
+            t: { title: t('railTitle'), look: t('railLook'), size: t('railSize'), add: t('add'), color: t('color'), back: t('back'), prev: t('prev'), next: t('nextItem') }
+        });
     }
 
     // ---------- витрина ----------
@@ -137,19 +159,19 @@
 
     function row(it, withStyle) {
         return `<li class="item">
-            ${withStyle || it.images.length ? `<span class="thumb">${pic(it.style, '80px', it.images[0])}</span>` : ''}
+            ${withStyle || it.thumb ? `<span class="thumb">${pic(it.style, '80px', it.thumb)}</span>` : ''}
             <a class="item-name" href="#/item/${it.key}">${esc(nm(it.name))}${withStyle ? `<small>${esc(nm(it.style.title))}</small>` : ''}</a>
             ${priceHtml(it)}${heart(it.key)}${addBtn(it)}</li>`;
     }
     function card(it) {
-        return `<li class="card"><a class="card-photo" href="#/item/${it.key}" tabindex="-1" aria-hidden="true">${pic(it.style, '(max-width:760px) 50vw, 25vw', it.images[0])}</a>
+        return `<li class="card"><a class="card-photo" href="#/item/${it.key}" tabindex="-1" aria-hidden="true">${pic(it.style, '(max-width:760px) 50vw, 25vw', it.thumb)}</a>
             <a class="item-name" href="#/item/${it.key}">${esc(nm(it.name))}</a>
             <div class="card-line">${priceHtml(it)}${heart(it.key)}</div>${addBtn(it)}</li>`;
     }
     // если у всех вещей есть свои фото, показываем карточками
     function rows(its) {
-        if (its.every(i => i.images.length)) return `<ul class="cards">${its.map(card).join('')}</ul>`;
-        return `<ul class="rows ${its.some(i => i.images.length) ? 'flat' : ''}">${its.map(i => row(i)).join('')}</ul>`;
+        if (its.every(i => i.thumb)) return `<ul class="cards">${its.map(card).join('')}</ul>`;
+        return `<ul class="rows ${its.some(i => i.thumb) ? 'flat' : ''}">${its.map(i => row(i)).join('')}</ul>`;
     }
 
     function renderList() {
@@ -170,7 +192,7 @@
             html = PRODUCTS.map(p => {
                 const its = found.filter(it => it.style === p);
                 return its.length ? `<article class="look" id="look-${p.id}">
-                    <div class="look-photo">${pic(p, '(max-width:760px) 100vw, 45vw')}</div>
+                    <div class="look-photo" data-reveal="${p.id}">${pic(p, '(max-width:760px) 100vw, 45vw')}</div>
                     <div class="look-body">
                         <h2>${esc(nm(p.title))}</h2>
                         <p class="look-desc">${esc(nm(p.description))}</p>
@@ -181,6 +203,7 @@
             }).join('');
         }
         $('#list').innerHTML = html;
+        Motion.reveal($$('#list [data-reveal]'));
     }
 
     function renderBar() {
@@ -216,18 +239,20 @@
         $('#tgLink').href = 'https://t.me/' + SHOP.telegram;
         $('#waLink').href = 'https://wa.me/' + SHOP.whatsapp;
         if (!PRODUCTS.length) return;       // товары ещё загружаются
-        renderPanels(); renderBar(); renderList(); renderCounts(); route();
+        renderRail(); renderPanels(); renderBar(); renderList(); renderCounts(); route();
     }
 
     // ---------- корзина ----------
     const saveCart = () => { save('cart', cart); renderCounts(); };
-    function addLine(key, size, qty) {
-        const same = cart.find(l => l.key === key && l.size === size);
-        if (same) same.qty = Math.min(99, same.qty + qty); else cart.push({ key, size, qty });
+    function addLine(key, size, qty, color = '') {
+        const line = { key, size, qty, color };
+        fixColor(line);
+        const same = cart.find(l => l.key === key && l.size === size && l.color === line.color);
+        if (same) same.qty = Math.min(99, same.qty + qty); else cart.push(line);
     }
     function setSize(i, size) {
         const line = cart[i];
-        const same = cart.find((l, j) => j !== i && l.key === line.key && l.size === size);
+        const same = cart.find((l, j) => j !== i && l.key === line.key && l.size === size && l.color === line.color);
         if (same) { same.qty = Math.min(99, same.qty + line.qty); cart.splice(i, 1); } else line.size = size;
     }
 
@@ -276,21 +301,25 @@
     }
 
     const views = {
-        item(key) {
+        item(key, colorId) {
             const it = byKey[key];
             if (!it) return null;
             const sizes = it.sizes.length ? it.sizes : null;
             const about = it.description && nm(it.description);
+            const color = it.colors.find(c => c.id === colorId) || it.colors[0];
+            const shots = [...(color && color.cut ? [color.cut] : []), ...it.images];
+            if (!shots.length) shots.push(null);
             const others = ITEMS.filter(o => o.style === it.style && o !== it);
             return `<div class="item-view">
-                <div class="item-photo${it.images.length > 1 ? ' many' : ''}" ${it.images.length > 1 ? `tabindex="0" role="group" aria-label="${esc(nm(it.name))}"` : ''}>${(it.images.length ? it.images : [null]).map(u => pic(it.style, '(max-width:760px) 100vw, 420px', u)).join('')}</div>
+                <div class="item-photo${shots.length > 1 ? ' many' : ''}" ${shots.length > 1 ? `tabindex="0" role="group" aria-label="${esc(nm(it.name))}"` : ''}>${shots.map(u => pic(it.style, '(max-width:760px) 100vw, 420px', u)).join('')}</div>
                 <form class="item-form" id="itemForm" data-key="${key}" novalidate>
                     ${head(nm(it.name))}
                     <div class="p-body">
                         <div class="item-top"><b class="big-price">${esc(it.price)}${itemSom(it) ? `<small>${itemSom(it)}</small>` : ''}</b>${heart(key)}
                             <button type="button" class="icon" data-act="share" aria-label="${esc(t('share'))}">${icon('share')}</button></div>
                         ${about ? `<p class="about-item">${esc(about)}</p>` : ''}
-                        ${it.images.length ? '' : `<p class="note">${esc(t('lookPhoto'))}</p>`}
+                        ${it.thumb ? '' : `<p class="note">${esc(t('lookPhoto'))}</p>`}
+                        ${it.colors.length ? `<fieldset class="sizes colors"><legend>${esc(t('color'))}</legend>${it.colors.map(c => `<label><input type="radio" name="color" value="${esc(c.id)}" ${c === color ? 'checked' : ''}><span><i style="background:${esc(c.hex)}"></i>${esc(nm(c.name))}</span></label>`).join('')}</fieldset>` : ''}
                         ${sizes && it.in_stock ? `<fieldset class="sizes" aria-describedby="sizeErr"><legend>${esc(t('size'))}</legend>
                             ${sizes.map(s => `<label><input type="radio" name="size" value="${esc(s)}"><span>${esc(s)}</span></label>`).join('')}
                             <label><input type="radio" name="size" value="${HELP}"><span>${esc(t('helpSize'))}</span></label></fieldset>
@@ -306,8 +335,8 @@
             if (!cart.length) return emptyView(t('cart'), t('cartEmpty'));
             return `${head(t('cart'))}<div class="p-body"><ul class="lines">${cart.map((l, i) => {
                 const it = byKey[l.key], sizes = it.sizes.length ? it.sizes : null;
-                return `<li><span class="thumb">${pic(it.style, '80px', it.images[0])}</span>
-                    <div class="line-main"><a href="#/item/${l.key}">${esc(nm(it.name))}</a>${priceHtml(it)}
+                return `<li><span class="thumb">${pic(it.style, '80px', it.thumb)}</span>
+                    <div class="line-main"><a href="#/item/${l.key}">${esc(nm(it.name))}</a>${colorName(l) ? `<span class="note">${esc(colorName(l))}</span>` : ''}${priceHtml(it)}
                     ${sizes ? `<label class="pick"><span>${esc(t('size'))}</span><select data-size="${i}">${[...sizes, HELP].map(s => `<option value="${esc(s)}" ${s === l.size ? 'selected' : ''}>${esc(sizeText(s))}</option>`).join('')}</select></label>` : ''}</div>
                     <div class="line-side"><div class="qty" role="group" aria-label="${esc(t('qty'))}">
                         <button data-qty="${i}" data-d="-1" aria-label="${esc(t('less'))}" ${l.qty < 2 ? 'disabled' : ''}>−</button><output>${l.qty}</output><button data-qty="${i}" data-d="1" aria-label="${esc(t('more'))}">+</button></div>
@@ -358,12 +387,12 @@
     };
 
     function route() {
-        const [name, arg] = path().split('/');
-        const html = Object.hasOwn(views, name) ? views[name](arg) : null;
+        const [name, ...args] = path().split('/');
+        const html = Object.hasOwn(views, name) ? views[name](...args) : null;
         if (!html) {
             shown = '';
             document.body.append(toastEl);
-            if (dlg.open) { dlg.close(); if (opener && opener.isConnected) opener.focus({ preventScroll: true }); }
+            if (dlg.open) { dlg.close(); Motion.lock(false); if (opener && opener.isConnected) opener.focus({ preventScroll: true }); }
             return;
         }
         const now = path();
@@ -375,7 +404,7 @@
         dlg.innerHTML = html;
         if (toastEl.classList.contains('on')) dlg.append(toastEl);
         dlg.setAttribute('aria-labelledby', 'panelTitle');
-        if (!dlg.open) { opener = document.activeElement; dlg.showModal(); }
+        if (!dlg.open) { opener = document.activeElement; dlg.showModal(); Motion.lock(true); }
         if (fresh) { dlg.scrollTop = 0; $('#panelTitle').focus({ preventScroll: true }); } else $('.p-body', dlg).scrollTop = scroll;
     }
 
@@ -389,7 +418,7 @@
     // ---------- заказ ----------
     function plainLine(l) {
         const it = byKey[l.key];
-        const size = l.size ? `, ${t('size').toLowerCase()}: ${sizeText(l.size)}` : '';
+        const size = (colorName(l) ? `, ${t('color').toLowerCase()}: ${colorName(l)}` : '') + (l.size ? `, ${t('size').toLowerCase()}: ${sizeText(l.size)}` : '');
         return `${nm(it.name)} (${t('msgLook')}: ${nm(it.style.title)})${size}, ${l.qty} ${t('pcs')}, ${it.price}`;
     }
     function orderText(o) {
@@ -434,7 +463,7 @@
 
     function toCatalog(id) {
         const el = (id && $('#look-' + id)) || $('#catalog');
-        el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+        Motion.scrollTo(el);
     }
     function resetFilter(style) {
         Object.assign(filter, { style, q: '', budget: 0, sort: 'style' });
@@ -480,7 +509,7 @@
             return setTimeout(route, 300);
         }
         if ((el = hit('[data-repeat]'))) {
-            load('orders', [])[+el.dataset.repeat].lines.filter(l => byKey[l.key] && byKey[l.key].in_stock).forEach(l => addLine(l.key, l.size, l.qty));
+            load('orders', [])[+el.dataset.repeat].lines.filter(l => byKey[l.key] && byKey[l.key].in_stock).forEach(l => addLine(l.key, l.size, l.qty, l.color));
             cart.forEach(l => { const s = byKey[l.key].sizes; if (s.length && !s.includes(l.size)) l.size = HELP; });
             saveCart(); return go('cart');
         }
@@ -488,8 +517,8 @@
         if (!(el = hit('[data-act]'))) return;
         switch (el.dataset.act) {
             case 'close': return go('');
-            case 'home': e.preventDefault(); go(''); return scrollTo({ top: 0, behavior: 'smooth' });
-            case 'about': e.preventDefault(); return $('#about').scrollIntoView();
+            case 'home': e.preventDefault(); go(''); return Motion.scrollTo(0);
+            case 'about': e.preventDefault(); return Motion.scrollTo($('#about'));
             case 'toCatalog': go(''); return toCatalog();
             case 'reset': return resetFilter(0);
             case 'copy': return copyText(textOf(draft), t('copied'));
@@ -514,7 +543,7 @@
             const it = byKey[form.dataset.key];
             const size = it.sizes.length ? new FormData(form).get('size') : '';
             if (size === null) { $('#sizeErr').textContent = t('pickSize'); return $('input[name=size]', form).focus(); }
-            addLine(it.key, size, 1); saveCart();
+            addLine(it.key, size, 1, new FormData(form).get('color') || ''); saveCart();
             if (e.submitter && e.submitter.value === 'now') return go('checkout');
             return toast(t('added'));
         }
@@ -541,6 +570,10 @@
         if (el.id === 'budget') { filter.budget = +el.value; renderList(); }
         if (el.id === 'sort') { filter.sort = el.value; renderList(); }
         if (el.name === 'size') $('#sizeErr').textContent = '';
+        if (el.name === 'color') {
+            const c = byKey[el.form.dataset.key].colors.find(c => c.id === el.value), box = $('.item-photo');
+            if (c && c.cut && $('.cut', box)) { $('.cut', box).src = c.cut; box.scrollLeft = 0; }
+        }
         if (el.name === 'how') { $('#addressBox').hidden = el.value === 'pickup'; $('#howNote').textContent = howNote(el.value); }
         if (el.dataset.size) { setSize(+el.dataset.size, el.value); saveCart(); refresh(`[data-size="${el.dataset.size}"]`); }
     });

@@ -9,6 +9,7 @@
     const LANGS = [['ru', 'по-русски'], ['uz', "o'zbekcha"], ['en', 'English']];
     const SIZES = { clothes: ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL'], shoes: ['35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46'], none: [] };
     const BUCKET = 'photos';
+    const COLORS = [['Чёрный', 'Qora', 'Black', '#1c1b1a'], ['Белый', 'Oq', 'White', '#f7f5f2'], ['Серый', 'Kulrang', 'Grey', '#8d8c8a'], ['Бежевый', 'Bej', 'Beige', '#d8c3a5'], ['Коричневый', 'Jigarrang', 'Brown', '#6b4630'], ['Красный', 'Qizil', 'Red', '#b3202a'], ['Бордовый', "To'q qizil", 'Burgundy', '#5e1626'], ['Розовый', 'Pushti', 'Pink', '#eab0bd'], ['Оранжевый', "To'q sariq", 'Orange', '#d9742b'], ['Жёлтый', 'Sariq', 'Yellow', '#e8c62f'], ['Зелёный', 'Yashil', 'Green', '#2f6b45'], ['Хаки', 'Xaki', 'Khaki', '#6d6b4a'], ['Голубой', 'Havorang', 'Light blue', '#8fb8d8'], ['Синий', "Ko'k", 'Blue', '#1f3c78'], ['Фиолетовый', 'Binafsha', 'Purple', '#5f3b82'], ['Разноцветный', 'Rang-barang', 'Multicolour', '#b9a58c']];
 
     if (!cfg.url || !cfg.key) {
         app.innerHTML = '<div class="login"><h2>База ещё не подключена</h2><p>Впишите адрес проекта и публичный ключ Supabase в файл config.js.</p></div>';
@@ -34,6 +35,7 @@
         if (/fetch|network|Load failed/i.test(m)) return 'Нет связи с базой. Проверьте интернет и попробуйте ещё раз';
         if (e && e.code === '23503') return 'В этом стиле есть вещи. Сначала перенесите или удалите их';
         if (/row-level security|0 rows|JWT|permission/i.test(m)) return 'Нет прав на изменение. Войдите ещё раз';
+        if (/wasm|out of memory|memory access|allocat/i.test(m)) return 'Телефону не хватило памяти, чтобы убрать фон. Закройте другие вкладки и попробуйте ещё раз';
         if (/exceeded the maximum/i.test(m)) return 'Фото слишком большое';
         return 'Не получилось: ' + m;
     }
@@ -73,6 +75,7 @@
 
     // ---------- списки ----------
     const smallUrl = u => u.replace(/-l\.jpg$/, '-s.jpg');
+    const thumbOf = i => i.images[0] ? smallUrl(i.images[0]) : (i.colors.find(c => c.cut) || {}).cut;
     const styleImg = s => s.photo ? s.photo + '-480.webp' : smallUrl(s.image || '');
     const img = src => src ? `<img src="${esc(src)}" alt="" loading="lazy">` : '';
     const money = n => '$' + (+n).toFixed(2).replace(/\.00$/, '');
@@ -101,8 +104,8 @@
             const list = all.filter(i => !q || Object.values(i.name).some(n => String(n).toLowerCase().includes(q)));
             if (!list.length && q) return '';
             return `<section class="group"><h2>${esc(s.title.ru)}</h2>${list.map(i => {
-                const notes = [i.hidden && 'скрыта', !i.in_stock && 'нет в наличии', !i.images.length && 'нет фото', i.price_max && 'цена не точная'].filter(Boolean);
-                return `<div class="a-row ${i.hidden || !i.in_stock ? 'off' : ''}"><span class="thumb">${img(i.images[0] && smallUrl(i.images[0]))}</span>
+                const notes = [i.hidden && 'скрыта', !i.in_stock && 'нет в наличии', !thumbOf(i) && 'нет фото', !i.colors.some(c => c.cut) && 'нет на рейле', i.price_max && 'цена не точная'].filter(Boolean);
+                return `<div class="a-row ${i.hidden || !i.in_stock ? 'off' : ''}"><span class="thumb">${img(thumbOf(i))}</span>
                     <button class="name" data-edit="item" data-id="${esc(i.id)}">${esc(i.name.ru)}<small>${priceOf(i)}${notes.length ? `, <span class="state">${notes.join(', ')}</span>` : ''}</small></button>
                     <span class="acts">${q ? '' : arrows('item', i, all)}<button class="btn small ghost" data-edit="item" data-id="${esc(i.id)}">Изменить</button></span></div>`;
             }).join('') || '<p class="note">Пока нет вещей.</p>'}</section>`;
@@ -163,12 +166,14 @@
         const row = (type === 'item' ? items : styles).find(r => String(r.id) === String(id));
         if (type === 'item' && !styles.length) return toast('Сначала добавьте стиль');
         const urls = !row ? [] : type === 'item' ? row.images : row.image ? [row.image] : [];
-        edit = { type, row, photos: urls.map(url => ({ url })), removed: [], dirty: false, sizes: new Set(row && row.sizes) };
+        edit = { type, row, photos: urls.map(url => ({ url })), removed: [], dirty: false, sizes: new Set(row && row.sizes), colors: ((row && row.colors) || []).map(c => ({ ...c })) };
         const r = row || {};
         const val = (o, l) => (o && o[l]) || '';
         const names = (key, label, req) => LANGS.map(([l, n]) => field(`${key}_${l}`, `${label} ${n}`, val(r[key], l), 'maxlength="80" autocomplete="off"', l === 'ru' ? '' : req ? 'Если пусто, покажем русское.' : '')).join('');
         const common = `<div><b>Фото</b><div class="photos" id="photos"></div></div>`;
-        const body = type === 'item' ? `${common}
+        const rail = `<div><b>Цвета и фото для рейла</b><p class="note" style="margin:.3rem 0 .7rem">Снимите вещь целиком, спереди, на вешалке у ровной стены. Фон уберётся сам. На каждый цвет нужно своё фото.</p><div id="colors"></div></div>
+            <label class="check"><input type="checkbox" name="on_rail" ${r.on_rail === false ? '' : 'checked'}>Показывать на рейле</label>`;
+        const body = type === 'item' ? `${rail}${common.replace('<b>Фото</b>', '<b>Другие фото</b>')}
             <label class="field"><span>Стиль</span><select name="style_id">${styles.map(s => `<option value="${s.id}" ${s.id === r.style_id ? 'selected' : ''}>${esc(s.title.ru)}</option>`).join('')}</select></label>
             ${names('name', 'Название', true)}
             <div class="two">${field('price_min', 'Цена, $', r.price_min, 'inputmode="decimal" autocomplete="off"')}${field('price_max', 'До, $', r.price_max, 'inputmode="decimal" autocomplete="off"')}</div>
@@ -187,7 +192,7 @@
             <header class="p-head"><h2 id="panelTitle" tabindex="-1">${titles[type][row ? 1 : 0]}</h2><button type="button" class="icon" data-act="close" aria-label="Закрыть"><svg><path d="m5 5 14 14M19 5 5 19"/></svg></button></header>
             <div class="p-body">${body}</div>
             <footer class="p-foot"><p class="err" role="alert"></p><div class="buy"><button class="btn">Сохранить</button>${row ? '<button type="button" class="btn danger" data-act="ask">Удалить</button>' : ''}</div></footer></form>`;
-        drawPhotos(); if (type === 'item') drawSizes();
+        drawPhotos(); if (type === 'item') { drawSizes(); drawColors(); }
         if (!dlg.open) dlg.showModal();
         $('#panelTitle').focus();
     }
@@ -198,6 +203,80 @@
             <figcaption>${i ? `<button type="button" class="link" data-first="${i}">Сделать главным</button>` : many ? '<b>Главное</b>' : '<span></span>'}<button type="button" class="link" data-drop="${i}">Убрать</button></figcaption></figure>`).join('')
             + (many || !edit.photos.length ? `<label class="drop">Добавить фото<input type="file" id="file" accept="image/*" ${many ? 'multiple' : ''}></label>` : '');
     }
+    // ---------- цвета и вырезанные фото ----------
+    function drawColors() {
+        $('#colors').innerHTML = edit.colors.map((c, i) => `<div class="color"><img src="${esc(c.preview || c.cut)}" alt="Вещь без фона">
+            <div><label class="field"><span>Цвет</span><select data-cname="${i}">${COLORS.map((k, n) => `<option value="${n}" ${k[0] === c.name.ru ? 'selected' : ''}>${k[0]}</option>`).join('')}</select></label>
+            <label class="hex">Оттенок бирки <input type="color" data-chex="${i}" value="${esc(c.hex)}"></label>
+            <div class="color-acts">${c.src ? `<button type="button" class="link" data-brush="${i}">Поправить края</button>` : ''}<button type="button" class="link" data-cdrop="${i}">Убрать</button></div></div></div>`).join('')
+            + `<label class="drop wide-drop"><span id="cutText">${edit.colors.length ? 'Добавить ещё цвет' : 'Добавить фото для рейла'}</span><input type="file" id="cutFile" accept="image/*"></label>`;
+    }
+    async function addColor(file) {
+        const mine = edit, box = $('.wide-drop'), say = s => { const el = $('#cutText'); if (el) el.textContent = s; };
+        if (!file || mine.cutting) return;
+        mine.cutting = true; box.classList.add('busy');
+        try {
+            say('Убираю фон. В первый раз это дольше');
+            await new Promise(ok => setTimeout(ok, 60));       // даём показать надпись
+            const src = await Cutout.open(file), mask = await Cutout.mask(src);
+            const { blob, hung } = await Cutout.result(src, mask);
+            if (edit !== mine) return;
+            const [r, g, b] = Cutout.tone(src, mask), hex = '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+            const vivid = Math.max(r, g, b) - Math.min(r, g, b) > 30;       // у цветной вещи не предлагаем серый и чёрный
+            const near = COLORS.slice(vivid ? 3 : 0, -1).map(k => [k, [1, 3, 5].reduce((s, p, n) => s + (parseInt(k[3].substr(p, 2), 16) - [r, g, b][n]) ** 2, 0)]).sort((x, y) => x[1] - y[1])[0][0];
+            edit.colors.push({ id: 'c' + newId().slice(-7), name: { ru: near[0], uz: near[1], en: near[2] }, hex, blob, hung, src, mask, preview: URL.createObjectURL(blob) });
+            edit.dirty = true;
+        } catch (e) { toast(explain(e)); }
+        mine.cutting = false;
+        if (edit === mine) drawColors();
+    }
+
+    // кисть: стереть лишнее или вернуть нужное
+    function brush(i) {
+        const c = edit.colors[i], { src } = c;
+        const m = document.createElement('canvas'); m.width = src.width; m.height = src.height;
+        const mx = m.getContext('2d'); mx.drawImage(c.mask, 0, 0);
+        const form = $('#editForm'); form.hidden = true;
+        dlg.insertAdjacentHTML('beforeend', `<div class="stack" id="brush"><header class="p-head"><h2 tabindex="-1">Поправить края</h2></header>
+            <div class="p-body"><canvas width="${src.width}" height="${src.height}"></canvas>
+            <div class="tabs" role="group" aria-label="Кисть" style="margin:0"><button type="button" data-mode="0" aria-pressed="true">Стереть</button><button type="button" data-mode="1" aria-pressed="false">Вернуть</button></div>
+            <label class="field"><span>Размер кисти</span><input type="range" min="8" max="120" value="40" id="brushSize"></label></div>
+            <footer class="p-foot"><p class="err" role="alert"></p><div class="buy"><button type="button" class="btn" data-ok>Готово</button><button type="button" class="btn ghost" data-no>Отмена</button></div></footer></div>`);
+        const root = $('#brush'), cv = $('canvas', root), x = cv.getContext('2d'), tmp = document.createElement('canvas');
+        tmp.width = cv.width; tmp.height = cv.height; const tx = tmp.getContext('2d');
+        let mode = 0, last = null;
+        const draw = () => {
+            tx.globalCompositeOperation = 'copy'; tx.drawImage(src, 0, 0); tx.globalCompositeOperation = 'destination-in'; tx.drawImage(m, 0, 0);
+            x.clearRect(0, 0, cv.width, cv.height); x.globalAlpha = .22; x.drawImage(src, 0, 0); x.globalAlpha = 1; x.drawImage(tmp, 0, 0);
+        };
+        const at = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
+        const stroke = e => {
+            const p = at(e), k = cv.width / cv.getBoundingClientRect().width;
+            mx.globalCompositeOperation = mode ? 'source-over' : 'destination-out';
+            mx.strokeStyle = '#fff'; mx.lineCap = 'round'; mx.lineWidth = +$('#brushSize').value * k;
+            mx.beginPath(); mx.moveTo(...(last || p)); mx.lineTo(p[0] + .01, p[1]); mx.stroke();
+            last = p; draw();
+        };
+        cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); last = null; stroke(e); });
+        cv.addEventListener('pointermove', e => { if (last) stroke(e); });
+        ['pointerup', 'pointercancel'].forEach(n => cv.addEventListener(n, () => { last = null; }));
+        const done = () => { root.remove(); form.hidden = false; };
+        root.addEventListener('click', async e => {
+            const b = e.target.closest('[data-mode]');
+            if (b) { mode = +b.dataset.mode; $$('[data-mode]', root).forEach(k => k.setAttribute('aria-pressed', k === b)); }
+            if (e.target.closest('[data-no]')) done();
+            if (e.target.closest('[data-ok]')) {
+                try {
+                    const { blob, hung } = await Cutout.result(src, m);
+                    URL.revokeObjectURL(c.preview);
+                    Object.assign(c, { mask: m, blob, hung, preview: URL.createObjectURL(blob) });
+                    edit.dirty = true; done(); drawColors();
+                } catch (err) { $('.err', root).textContent = explain(err); }
+            }
+        });
+        draw(); $('h2', root).focus();
+    }
+
     function drawSizes() {
         const kind = $('[name=size_kind]').value;
         const list = [...new Set([...SIZES[kind], ...edit.sizes])];
@@ -228,7 +307,7 @@
         const i = url.indexOf(mark);
         if (i < 0) return [];                 // фото из папки images сайта не трогаем
         const p = decodeURIComponent(url.slice(i + mark.length));
-        return [p, smallUrl(p)];
+        return [...new Set([p, smallUrl(p)])];
     };
     async function dropFiles(urls) {
         const paths = urls.flatMap(pathsOf);
@@ -270,7 +349,7 @@
             if (f.price_max && !(b >= a)) return fail('price_max', 'Цена «До» должна быть больше первой');
             Object.assign(row, {
                 style_id: +f.style_id, price_min: a, price_max: b > a ? b : null, size_kind: f.size_kind,
-                sizes: $$('[name=sz]:checked', form).map(i => i.value), in_stock: !!f.in_stock
+                sizes: $$('[name=sz]:checked', form).map(i => i.value), in_stock: !!f.in_stock, on_rail: !!f.on_rail
             });
         } else {
             row.price = f.price;
@@ -288,6 +367,19 @@
                     }
                     const url = db.storage.from(BUCKET).getPublicUrl(`${id}-l.jpg`).data.publicUrl;
                     uploaded.push(url); urls.push(url);
+                }
+                if (isItem) {
+                    row.colors = [];
+                    for (const c of edit.colors) {
+                        let cut = c.cut;
+                        if (c.blob) {
+                            const path = `${newId()}-c.${c.blob.type === 'image/webp' ? 'webp' : 'png'}`;
+                            must(await db.storage.from(BUCKET).upload(path, c.blob, { contentType: c.blob.type, cacheControl: '31536000' }));
+                            cut = db.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+                            uploaded.push(cut);
+                        }
+                        row.colors.push({ id: c.id, name: c.name, hex: c.hex, cut, hung: !!c.hung });
+                    }
                 }
                 if (isItem) row.images = urls;
                 else if (!edit.row || urls[0] !== edit.row.image) Object.assign(row, { image: urls[0], photo: null, focus: '50% 30%' });
@@ -307,7 +399,7 @@
         await busy(form, async () => {
             const isItem = edit.type === 'item', r = edit.row;
             must(await db.from(isItem ? 'items' : 'styles').delete().eq('id', r.id).select().single());
-            await dropFiles(isItem ? r.images : [r.image]);
+            await dropFiles(isItem ? [...r.images, ...r.colors.map(c => c.cut).filter(Boolean)] : [r.image]);
             shut(); toast('Удалено'); await reload(); render();
         });
     }
@@ -328,7 +420,7 @@
     }
 
     function shut() {
-        if (edit) edit.photos.forEach(p => p.preview && URL.revokeObjectURL(p.preview));
+        if (edit) [...edit.photos, ...edit.colors].forEach(p => p.preview && URL.revokeObjectURL(p.preview));
         edit = null; document.body.append(toastEl); dlg.close(); dlg.innerHTML = '';
     }
     // подтверждение прямо в панели, без системных окон
@@ -339,7 +431,7 @@
         foot.insertAdjacentHTML('beforeend', `<div class="ask"><p style="margin-bottom:.6rem"><b>${text}</b></p><div class="buy"><button type="button" class="btn danger" data-act="${act}">${yes}</button><button type="button" class="btn ghost" data-act="cancel">Отмена</button></div></div>`);
         $('.ask .btn.ghost', foot).focus();
     }
-    const tryClose = () => edit && edit.dirty ? ask('Изменения не сохранены.', 'Закрыть без сохранения', 'shut') : shut();
+    const tryClose = () => $('#brush') ? $('#brush [data-no]').click() : edit && edit.dirty ? ask('Изменения не сохранены.', 'Закрыть без сохранения', 'shut') : shut();
 
     // ---------- события ----------
     document.addEventListener('click', async e => {
@@ -354,6 +446,12 @@
             const [p] = edit.photos.splice(+el.dataset.drop, 1);
             if (p.url) edit.removed.push(p.url); else URL.revokeObjectURL(p.preview);
             edit.dirty = true; return drawPhotos();
+        }
+        if ((el = hit('[data-brush]'))) return brush(+el.dataset.brush);
+        if ((el = hit('[data-cdrop]'))) {
+            const [c] = edit.colors.splice(+el.dataset.cdrop, 1);
+            if (c.cut) edit.removed.push(c.cut); else URL.revokeObjectURL(c.preview);
+            edit.dirty = true; return drawColors();
         }
         if (hit('#logout')) { await db.auth.signOut(); return loginView(''); }
         if (!(el = hit('[data-act]'))) return;
@@ -377,14 +475,17 @@
             return busy(form, async () => { must(await db.auth.signInWithPassword({ email: form.email.value.trim(), password: form.password.value })); await start(); });
         }
         if (form.id === 'set') return saveSettings(form);
-        if (form.id === 'editForm') { if (!$('.ask', form)) saveEdit(form); return; }
+        if (form.id === 'editForm') { if (edit.cutting) toast('Подождите, фон ещё убирается'); else if (!$('.ask', form)) saveEdit(form); return; }
         if (form.id === 'pass') return busy(form, async () => { must(await db.auth.updateUser({ password: form.password.value })); form.reset(); toast('Пароль изменён'); });
     });
     document.addEventListener('change', e => {
         const el = e.target;
         if (el.id === 'file') return addFiles([...el.files]);
         if (!edit) return;
+        if (el.id === 'cutFile') return addColor(el.files[0]);
         edit.dirty = true;
+        if (el.dataset.cname) { const k = COLORS[+el.value]; Object.assign(edit.colors[+el.dataset.cname], { name: { ru: k[0], uz: k[1], en: k[2] }, hex: k[3] }); drawColors(); }
+        if (el.dataset.chex) edit.colors[+el.dataset.chex].hex = el.value;
         if (el.name === 'sz') edit.sizes[el.checked ? 'add' : 'delete'](el.value);
         if (el.name === 'size_kind') {                 // при смене типа убираем размеры прежнего типа
             Object.values(SIZES).flat().forEach(s => edit.sizes.delete(s));

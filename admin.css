@@ -41,3 +41,16 @@
     .a-row { grid-template-columns: 3.5rem minmax(0, 1fr); }
     .a-row .acts { grid-column: 2; }
 }
+
+/* цвета и рейл */
+.color { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: 1rem; padding-bottom: 1rem; margin-bottom: 1rem; border-bottom: 1px solid var(--line); }
+.color > img, #brush canvas { background: repeating-conic-gradient(#e4ddd6 0 25%, #fff 0 50%) 0 0 / 20px 20px; }
+.color > img { height: 10rem; object-fit: contain; }
+.hex { display: flex; align-items: center; gap: .6rem; min-height: 2.75rem; }
+.hex input { width: 2.75rem; height: 2.2rem; padding: 0; border: 1px solid var(--field); }
+.color-acts { display: flex; flex-wrap: wrap; gap: 0 1.2rem; }
+.wide-drop { aspect-ratio: auto; min-height: 5rem; }
+.wide-drop.busy { opacity: .7; cursor: wait; animation: wait 1.8s infinite alternate; }
+@keyframes wait { to { opacity: .35; } }
+#brush canvas { width: 100%; max-height: 58vh; object-fit: contain; touch-action: none; cursor: crosshair; justify-self: center; width: auto; max-width: 100%; align-self: center; }
+@media (prefers-reduced-motion: reduce) { .wide-drop.busy { animation: none; } }
